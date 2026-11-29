@@ -54,6 +54,14 @@ export function PlanCheckout({
           },
         ]
       : []),
+    ...((quote.referral_discount_micros ?? 0) > 0
+      ? [
+          {
+            label: "邀请首单优惠",
+            value: `-${formatMicrosUSD(quote.referral_discount_micros ?? 0)}`,
+          },
+        ]
+      : []),
     ...((quote.balance_applied_micros ?? 0) > 0
       ? [
           {
