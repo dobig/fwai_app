@@ -932,6 +932,26 @@ export async function fetchGatewayClientVersion(): Promise<GatewayClientVersionP
   };
 }
 
+// 注册表单要不要邀请码，由管理员在后台随时切换。用户自己的推荐码也填在同一个
+// invite_code 字段里，所以不强制邀请码时，只要推荐返现开着，输入框就还在（选填）。
+export interface GatewayRegistrationPolicy {
+  invite_code_required: boolean;
+  referral_codes_enabled: boolean;
+}
+
+// fetchGatewayRegistration 读注册表单的要求。接口公开、不带 token；失败时由调用方
+// 退回老样子（照常显示邀请码框）。字段缺失按 true 处理，同样是保持老样子。
+export async function fetchGatewayRegistration(): Promise<GatewayRegistrationPolicy> {
+  const data = await gatewayRequest<Partial<GatewayRegistrationPolicy>>(
+    "/v1/auth/registration",
+    { method: "GET" },
+  );
+  return {
+    invite_code_required: data?.invite_code_required !== false,
+    referral_codes_enabled: data?.referral_codes_enabled !== false,
+  };
+}
+
 export async function fetchGatewaySubscription(): Promise<{
   subscription: GatewaySubscriptionStatus;
   user?: GatewayUserProfile;

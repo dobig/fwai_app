@@ -4231,3 +4231,80 @@ describe("LlmGatewaySubscriptionDock 按厂商购买", () => {
     expect(screen.getByText("两家通用")).toBeTruthy();
   });
 });
+
+describe("LlmGatewaySubscriptionDock 注册邀请码", () => {
+  async function openRegister() {
+    localStorage.setItem(DOCK_OPEN_KEY, "1");
+    renderDock();
+    await userEvent.click(await screen.findByRole("button", { name: "注册" }));
+  }
+
+  async function fillAndSubmit() {
+    await userEvent.type(screen.getByPlaceholderText("用户名"), "newbie");
+    await userEvent.type(
+      screen.getByPlaceholderText("you@example.com"),
+      "newbie@example.com",
+    );
+    await userEvent.type(screen.getByPlaceholderText("密码"), "newpass123");
+    const submits = screen.getAllByRole("button", { name: "注册" });
+    await userEvent.click(submits[submits.length - 1]);
+  }
+
+  it("后台要求邀请码时必填，空着不发请求", async () => {
+    vi.spyOn(gateway, "fetchGatewayRegistration").mockResolvedValue({
+      invite_code_required: true,
+      referral_codes_enabled: true,
+    });
+    const register = vi
+      .spyOn(gateway, "registerGateway")
+      .mockRejectedValue(new Error("stop here"));
+    await openRegister();
+    const field = await screen.findByLabelText("邀请码");
+    await fillAndSubmit();
+    expect(register).not.toHaveBeenCalled();
+    await userEvent.type(field, "ABCDE-FGHJK");
+    const submits = screen.getAllByRole("button", { name: "注册" });
+    await userEvent.click(submits[submits.length - 1]);
+    await waitFor(() => expect(register).toHaveBeenCalled());
+    expect(register.mock.calls[0][0].inviteCode).toBe("ABCDE-FGHJK");
+  });
+
+  it("不要求邀请码但推荐返现开着：选填，空着照样注册", async () => {
+    vi.spyOn(gateway, "fetchGatewayRegistration").mockResolvedValue({
+      invite_code_required: false,
+      referral_codes_enabled: true,
+    });
+    const register = vi
+      .spyOn(gateway, "registerGateway")
+      .mockRejectedValue(new Error("stop here"));
+    await openRegister();
+    expect(await screen.findByLabelText("邀请码（选填）")).toBeInTheDocument();
+    await fillAndSubmit();
+    await waitFor(() => expect(register).toHaveBeenCalled());
+    expect(register.mock.calls[0][0].inviteCode).toBe("");
+  });
+
+  it("都关着时不显示邀请码框", async () => {
+    vi.spyOn(gateway, "fetchGatewayRegistration").mockResolvedValue({
+      invite_code_required: false,
+      referral_codes_enabled: false,
+    });
+    await openRegister();
+    await waitFor(() =>
+      expect(screen.queryByPlaceholderText("ABCDE-FGHJK")).toBeNull(),
+    );
+  });
+
+  it("问不到服务端时保持老样子：显示，不拦空值", async () => {
+    vi.spyOn(gateway, "fetchGatewayRegistration").mockRejectedValue(
+      new Error("404"),
+    );
+    const register = vi
+      .spyOn(gateway, "registerGateway")
+      .mockRejectedValue(new Error("stop here"));
+    await openRegister();
+    expect(await screen.findByLabelText("邀请码")).toBeInTheDocument();
+    await fillAndSubmit();
+    await waitFor(() => expect(register).toHaveBeenCalled());
+  });
+});

@@ -87,6 +87,7 @@ import {
   type GatewayUsageWindow,
   type GatewayUserProfile,
   type GatewayVendor,
+  fetchGatewayRegistration,
 } from "@/lib/api/llm-gateway";
 import { useClientUpgradeSignal } from "@/lib/clientUpgrade";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
@@ -477,11 +478,17 @@ export function LlmGatewaySubscriptionDock({
   const [password, setPassword] = useState("");
   const [email, setEmail] = useState("");
   const [inviteCode, setInviteCode] = useState("");
+  // 邀请码框：required 必填，optional 选填（只剩推荐码的用处），hidden 不显示。
+  // 问不到服务端时保持老样子：显示、不标选填、客户端不拦。
+  const [inviteField, setInviteField] = useState<
+    "required" | "optional" | "hidden" | "unknown"
+  >("unknown");
   const [showPass, setShowPass] = useState(false);
   const [errors, setErrors] = useState<{
     user?: boolean;
     mail?: boolean;
     pass?: boolean;
+    invite?: boolean;
   }>({});
   const [busy, setBusy] = useState(false);
   // 正在开/关哪个 app 的转发。主界面的卡片据此转圈，见下面的广播。
@@ -1333,14 +1340,41 @@ requires_openai_auth = true`,
 
   // ---- auth -----------------------------------------------------------------
 
+  // 每次打开注册表单都问一次：管理员随时可能切换。
+  useEffect(() => {
+    if (authMode !== "register") return;
+    let cancelled = false;
+    fetchGatewayRegistration()
+      .then((policy) => {
+        if (cancelled) return;
+        setInviteField(
+          policy.invite_code_required
+            ? "required"
+            : policy.referral_codes_enabled
+              ? "optional"
+              : "hidden",
+        );
+      })
+      .catch(() => {
+        if (!cancelled) setInviteField("unknown");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [authMode]);
+
   function validate(): boolean {
     const next = {
       user: !username.trim(),
       mail: authMode === "register" && !email.trim(),
       pass: !password.trim(),
+      invite:
+        authMode === "register" &&
+        inviteField === "required" &&
+        !inviteCode.trim(),
     };
     setErrors(next);
-    return !next.user && !next.mail && !next.pass;
+    return !next.user && !next.mail && !next.pass && !next.invite;
   }
 
   function handleSaveGatewayURL() {
@@ -1458,7 +1492,8 @@ requires_openai_auth = true`,
       const result = await registerGateway({
         ...common,
         email: email.trim(),
-        inviteCode: inviteCode.trim(),
+        // 框藏起来时不带之前填过的码。
+        inviteCode: inviteField === "hidden" ? "" : inviteCode.trim(),
       });
       await finishLogin(result, true);
     } catch (error) {
@@ -2443,17 +2478,25 @@ requires_openai_auth = true`,
                   onChange={(e) => setEmail(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleSubmitAuth()}
                 />
-                <label className="mb-1 mt-2 block text-xs text-muted-foreground">
-                  邀请码
-                </label>
-                <input
-                  className={`${inputCls} mb-1 border-border`}
-                  placeholder="ABCDE-FGHJK"
-                  autoCapitalize="characters"
-                  value={inviteCode}
-                  onChange={(e) => setInviteCode(e.target.value)}
-                  onKeyDown={(e) => e.key === "Enter" && handleSubmitAuth()}
-                />
+                {inviteField !== "hidden" && (
+                  <>
+                    <label
+                      htmlFor="gateway-invite-code"
+                      className="mb-1 mt-2 block text-xs text-muted-foreground"
+                    >
+                      {inviteField === "optional" ? "邀请码（选填）" : "邀请码"}
+                    </label>
+                    <input
+                      id="gateway-invite-code"
+                      className={`${inputCls} mb-1 ${errors.invite ? "border-destructive ring-2 ring-destructive/20" : "border-border"}`}
+                      placeholder="ABCDE-FGHJK"
+                      autoCapitalize="characters"
+                      value={inviteCode}
+                      onChange={(e) => setInviteCode(e.target.value)}
+                      onKeyDown={(e) => e.key === "Enter" && handleSubmitAuth()}
+                    />
+                  </>
+                )}
               </>
             )}
 
