@@ -4382,8 +4382,11 @@ describe("LlmGatewaySubscriptionDock 注册邀请码", () => {
     });
     await openRegister();
     await waitFor(() =>
-      expect(screen.queryByPlaceholderText("ABCDE-FGHJK")).toBeNull(),
+      expect(gateway.fetchGatewayRegistration).toHaveBeenCalled(),
     );
+    await waitFor(() => expect(screen.queryByLabelText(/邀请码/)).toBeNull());
+    // 邮箱框还在，说明确实停在注册表单上。
+    expect(screen.getByPlaceholderText("you@example.com")).toBeInTheDocument();
   });
 
   it("问不到服务端时保持老样子：显示，不拦空值", async () => {
