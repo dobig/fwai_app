@@ -48,6 +48,7 @@ import {
   fetchGatewaySubscription,
   fetchGatewayUsage,
   fetchGatewayOrganization,
+  fetchGatewayReferral,
   switchGatewayProject,
   saveGatewayOrgCache,
   loadGatewayOrgCache,
@@ -82,6 +83,7 @@ import {
   type GatewayPeriodPrice,
   type GatewayPlanCatalog,
   type GatewayPlanQuote,
+  type GatewayReferral,
   type GatewaySubscriptionStatus,
   type GatewayUsage,
   type GatewayUsageWindow,
@@ -94,6 +96,7 @@ import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { PlanCheckout } from "./PlanCheckout";
 import { PlanSections } from "./PlanSections";
+import { ReferralCard } from "./ReferralCard";
 import { ModelCapBar, modelCapOwnPct } from "./ModelCapBar";
 import {
   fiveHourGrantFooter,
@@ -670,6 +673,8 @@ export function LlmGatewaySubscriptionDock({
     () => loadGatewayOrgCache()?.org ?? null,
   );
   const isOrgMember = Boolean(login && org);
+  // 邀请好友。null = 没有这个功能（控制台没开或老网关），整块不显示。
+  const [referral, setReferral] = useState<GatewayReferral | null>(null);
   // 用量按套餐绑定的厂商分组（服务端 vendors）：Claude、GPT、通用各一组，
   // 只有用户手上有的才出现。老服务端（或升级前的缓存）没有 vendors，就是
   // 顶层那一组，不带厂商标题，和以前一样。
@@ -827,6 +832,20 @@ export function LlmGatewaySubscriptionDock({
     if (!open || screen !== "account" || !loginToken) return;
     void refreshSubscription();
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, screen, loginToken]);
+
+  // 邀请页同一个时机读：好友付款后返现和余额会变。读不到就留着上一份。
+  useEffect(() => {
+    if (!open || screen !== "account" || !loginToken) return;
+    let cancelled = false;
+    fetchGatewayReferral()
+      .then((next) => {
+        if (!cancelled && loadGatewayTokens()) setReferral(next);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
   }, [open, screen, loginToken]);
 
   // 窗口重新回到前台时也重读。当前项目存在服务端：别的设备上切了项目、管理员
@@ -1653,6 +1672,7 @@ requires_openai_auth = true`,
       setUsage(null);
       setUsageFetchedAt(null);
       setOrg(null);
+      setReferral(null);
       setResetCode("");
       setResetPasswordInput("");
       setResetRequested(false);
@@ -1703,6 +1723,7 @@ requires_openai_auth = true`,
       setUsage(null);
       setUsageFetchedAt(null);
       setOrg(null);
+      setReferral(null);
       setLogin(null);
       setScreen("auth");
       setAuthMode("login");
@@ -2489,7 +2510,6 @@ requires_openai_auth = true`,
                     <input
                       id="gateway-invite-code"
                       className={`${inputCls} mb-1 ${errors.invite ? "border-destructive ring-2 ring-destructive/20" : "border-border"}`}
-                      placeholder="ABCDE-FGHJK"
                       autoCapitalize="characters"
                       value={inviteCode}
                       onChange={(e) => setInviteCode(e.target.value)}
@@ -2892,6 +2912,10 @@ requires_openai_auth = true`,
                       使用兑换码
                     </button>
                   </>
+                )}
+
+                {!isOrgMember && referral && (
+                  <ReferralCard referral={referral} />
                 )}
 
                 {/* advanced */}

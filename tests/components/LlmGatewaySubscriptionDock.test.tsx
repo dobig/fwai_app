@@ -349,6 +349,8 @@ beforeEach(() => {
   });
   // 默认不是组织成员（404 → null），界面和以前一样。组织成员的 case 自己覆盖。
   vi.spyOn(gateway, "fetchGatewayOrganization").mockResolvedValue(null);
+  // 默认没有邀请功能（控制台没开或老网关），界面和以前一样。
+  vi.spyOn(gateway, "fetchGatewayReferral").mockResolvedValue(null);
   vi.spyOn(providersApi, "isForwarding").mockResolvedValue(false);
   vi.spyOn(providersApi, "getAll").mockResolvedValue({});
   vi.spyOn(providersApi, "add").mockResolvedValue(undefined as never);
@@ -1881,6 +1883,24 @@ describe("LlmGatewaySubscriptionDock 四种 action 的文案", () => {
     expect(screen.queryByText("余额抵扣")).toBeNull();
   });
 
+  it("邀请码注册的首单优惠单独一行", async () => {
+    await checkoutWith({
+      action: "activate_now",
+      target_tier: "business",
+      referral_discount_micros: 4_000_000,
+      amount_due_micros: 36_000_000,
+    });
+
+    expect(await screen.findByText("邀请首单优惠")).toBeTruthy();
+    expect(screen.getByText("-$4")).toBeTruthy();
+  });
+
+  it("没有首单优惠时不渲染那一行", async () => {
+    await checkoutWith({ action: "activate_now", target_tier: "business" });
+    expect(await screen.findByText("实付")).toBeTruthy();
+    expect(screen.queryByText("邀请首单优惠")).toBeNull();
+  });
+
   it("extra 说的是叠加而不是换档", async () => {
     seedActivePlan();
     vi.spyOn(gateway, "fetchGatewaySubscription").mockResolvedValue(
@@ -3174,6 +3194,77 @@ function mockOrg(org: gateway.GatewayOrganization | null = orgFixture()) {
 
 const projectRow = () =>
   screen.findByRole("button", { name: /Acme AI 研发中心/ });
+
+function referralFixture(
+  patch: Partial<gateway.GatewayReferral> = {},
+): gateway.GatewayReferral {
+  return {
+    code: "K7MQ2XPA",
+    disabled: false,
+    rebate_bps: 1000,
+    first_order_discount_bps: 1000,
+    rules: "好友用你的邀请码注册，首单立减 10%；好友每次付款，你得 10% 返现",
+    invited_count: 3,
+    earned_micros: 4_200_000,
+    balance_micros: 1_500_000,
+    ...patch,
+  };
+}
+
+describe("LlmGatewaySubscriptionDock 邀请好友", () => {
+  it("开着：码、服务端写的规则和三个总数", async () => {
+    seedActivePlan();
+    vi.spyOn(gateway, "fetchGatewayReferral").mockResolvedValue(
+      referralFixture(),
+    );
+    renderDock();
+
+    expect(await screen.findByText("K7MQ2XPA")).toBeInTheDocument();
+    expect(screen.getByText(/首单立减 10%/)).toBeInTheDocument();
+    expect(screen.getByText("3 人")).toBeInTheDocument();
+    expect(screen.getByText("$4.20")).toBeInTheDocument();
+    expect(screen.getByText("$1.50")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "复制" })).toBeInTheDocument();
+  });
+
+  it("停用：码标已停用，没有复制", async () => {
+    seedActivePlan();
+    vi.spyOn(gateway, "fetchGatewayReferral").mockResolvedValue(
+      referralFixture({ disabled: true }),
+    );
+    renderDock();
+
+    expect(await screen.findByText("K7MQ2XPA")).toBeInTheDocument();
+    expect(screen.getByText("已停用")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "复制" })).toBeNull();
+  });
+
+  it("没开（或老网关）：整块不显示", async () => {
+    seedActivePlan();
+    renderDock();
+
+    expect(await screen.findByText("购买套餐")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(gateway.fetchGatewayReferral).toHaveBeenCalled(),
+    );
+    expect(screen.queryByText("邀请好友")).toBeNull();
+  });
+
+  it("组织成员不显示", async () => {
+    seedActivePlan();
+    mockOrg();
+    vi.spyOn(gateway, "fetchGatewayReferral").mockResolvedValue(
+      referralFixture(),
+    );
+    renderDock();
+
+    expect(await projectRow()).toBeInTheDocument();
+    await waitFor(() =>
+      expect(gateway.fetchGatewayReferral).toHaveBeenCalled(),
+    );
+    expect(screen.queryByText("K7MQ2XPA")).toBeNull();
+  });
+});
 
 describe("LlmGatewaySubscriptionDock 组织项目", () => {
   it("不是组织成员：没有项目界面，套餐和购买照旧", async () => {

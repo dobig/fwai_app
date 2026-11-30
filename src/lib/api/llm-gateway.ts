@@ -778,6 +778,9 @@ export interface GatewayPlanQuote {
   // 钱。合成一个数字的话，用户看到余额少了却在页面上找不到任何一行解释它 ——
   // 这正是最容易变成工单的那类困惑。老服务端不发，所以可选。
   balance_applied_micros?: number;
+  // 邀请码注册的用户第一单的优惠，已经从 amount_due_micros 里减掉了。不是
+  // 首单或老服务端时为 0 / 不发。
+  referral_discount_micros?: number;
   amount_due_micros: number; // 实际要付多少（可能为 0）
   amount_cents: number; // 微信收款金额（分）
   // 新套餐的生效日。**排队时不要拿当前生效档的到期日代替它** —— 服务端排到的是
@@ -843,6 +846,7 @@ export interface GatewayPlanOrder extends Omit<GatewayNativeOrder, "code_url"> {
   // 服务端最终执行的动作，语义同 GatewayPlanQuote.action。老服务端不返回。
   action?: GatewayPlanQuote["action"];
   credit_applied_micros?: number;
+  referral_discount_micros?: number;
   amount_due_micros?: number;
   new_valid_until?: string;
   resulting_balance_micros?: number;
@@ -1217,6 +1221,57 @@ export async function fetchGatewayOrganization(): Promise<GatewayOrganization | 
     }
     throw error;
   }
+}
+
+// 邀请返现（GET /v1/referral）。每个用户一个固定的码，好友注册时填在
+// invite_code 里；好友每次付款，邀请人的余额得一份返现，只能用来买套餐，
+// 不能提现 —— 和别的余额一样走 balance_applied_micros。
+//
+// 只有总数，没有逐笔明细：逐笔返现除以比例就是每个好友花了多少钱。
+export interface GatewayReferral {
+  code: string;
+  // 管理员停用了这个码：不再能注册、不再返现。码照常显示，标「已停用」。
+  disabled: boolean;
+  rebate_bps: number;
+  first_order_discount_bps: number;
+  // 服务端写好的规则说明，原样显示。
+  rules: string;
+  invited_count: number;
+  earned_micros: number;
+  balance_micros: number;
+}
+
+// fetchGatewayReferral 读邀请页。返回 null 表示没有这个功能，整块不显示：
+// 控制台没开（{"enabled": false}）和老网关没有这个接口（404）是同一个意思。
+// 其它错误照常抛，调用方保留上一份。
+export async function fetchGatewayReferral(): Promise<GatewayReferral | null> {
+  let raw: Record<string, unknown>;
+  try {
+    raw = await gatewayRequest<Record<string, unknown>>(
+      "/v1/referral",
+      { method: "GET" },
+      true,
+    );
+  } catch (error) {
+    if (error instanceof GatewayApiError && error.status === 404) {
+      return null;
+    }
+    throw error;
+  }
+  if (!raw || raw.enabled !== true) return null;
+  const code = typeof raw.code === "string" ? raw.code : "";
+  if (!code) return null;
+  const num = (v: unknown) => (typeof v === "number" && v > 0 ? v : 0);
+  return {
+    code,
+    disabled: raw.disabled === true,
+    rebate_bps: num(raw.rebate_bps),
+    first_order_discount_bps: num(raw.first_order_discount_bps),
+    rules: typeof raw.rules === "string" ? raw.rules : "",
+    invited_count: num(raw.invited_count),
+    earned_micros: num(raw.earned_micros),
+    balance_micros: num(raw.balance_micros),
+  };
 }
 
 // switchGatewayProject 切换当前项目。不是该用户所在的项目时服务端回 403
