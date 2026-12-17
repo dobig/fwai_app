@@ -1,6 +1,6 @@
 # fwai_app
 
-[LLM Gateway](https://fwai.space) 的桌面客户端 —— Claude Code / Codex / Gemini CLI 的供应商管理与一键切换。
+[LLM Gateway](https://fwaii.com) 的桌面客户端 —— Claude Code / Codex / Gemini CLI 的供应商管理与一键切换。
 
 ## 下载
 
