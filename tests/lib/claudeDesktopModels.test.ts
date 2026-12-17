@@ -154,7 +154,7 @@ describe("validateDesktopForm", () => {
   it("passes a well-formed config", () => {
     expect(
       validateDesktopForm({
-        baseUrl: "https://api.fwai.space",
+        baseUrl: "https://api.fwaii.com",
         apiKey: "sk-x",
         rows,
       }),

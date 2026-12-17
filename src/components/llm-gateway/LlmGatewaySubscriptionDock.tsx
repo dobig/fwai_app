@@ -2574,7 +2574,7 @@ requires_openai_auth = true`,
               <div className="mt-2 flex gap-1.5">
                 <input
                   className={`${inputCls} flex-1`}
-                  placeholder="https://api.fwai.space"
+                  placeholder="https://api.fwaii.com"
                   value={gatewayURL}
                   onChange={(e) => setGatewayURL(e.target.value)}
                   onKeyDown={(e) => e.key === "Enter" && handleSaveGatewayURL()}

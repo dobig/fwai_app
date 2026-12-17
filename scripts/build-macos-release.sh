@@ -31,7 +31,7 @@ set -euo pipefail
 : "${APPLE_TEAM_ID:?set APPLE_TEAM_ID to your Developer Program team id (see docs/release.md)}"
 KEYCHAIN_SERVICE="${KEYCHAIN_SERVICE:-fwai-notary}"
 # Shipped binaries point at prod; override to retarget a test build.
-export VITE_GATEWAY_URL="${VITE_GATEWAY_URL:-https://api.fwai.space}"
+export VITE_GATEWAY_URL="${VITE_GATEWAY_URL:-https://api.fwaii.com}"
 
 cd "$(dirname "$0")/.."
 

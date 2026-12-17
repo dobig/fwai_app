@@ -141,8 +141,8 @@ export interface GatewayLoginResult extends GatewayTokens {
 // DEFAULT_GATEWAY_URL is baked at build time from VITE_GATEWAY_URL (set in the
 // release workflow) so shipped binaries point at prod; local dev falls back to
 // localhost. Trailing slashes are stripped here — and again in
-// getGatewayBaseURL — so a base like "https://api.fwai.space/" never turns
-// requests into "https://api.fwai.space//v1/...".
+// getGatewayBaseURL — so a base like "https://api.fwaii.com/" never turns
+// requests into "https://api.fwaii.com//v1/...".
 const DEFAULT_GATEWAY_URL = (
   import.meta.env.VITE_GATEWAY_URL ?? "http://localhost:8080"
 ).replace(/\/+$/, "");
