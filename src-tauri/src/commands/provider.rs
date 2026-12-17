@@ -297,3 +297,17 @@ pub fn is_forwarding(state: State<'_, AppState>, app: String) -> Result<bool, St
     crate::services::provider::forwarding::is_forwarding(state.inner().db.as_ref(), &app_type)
         .map_err(|e| e.to_string())
 }
+
+/// 转发期间钉在 live 上的网关地址。前端启动时用它发现还指着旧网关地址的转发。
+#[tauri::command]
+pub fn forwarding_gateway_base_url(
+    state: State<'_, AppState>,
+    app: String,
+) -> Result<Option<String>, String> {
+    let app_type = AppType::from_str(&app).map_err(|e| e.to_string())?;
+    crate::services::provider::forwarding::forwarding_gateway_base_url(
+        state.inner().db.as_ref(),
+        &app_type,
+    )
+    .map_err(|e| e.to_string())
+}

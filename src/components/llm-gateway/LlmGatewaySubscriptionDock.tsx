@@ -92,6 +92,7 @@ import {
   fetchGatewayRegistration,
 } from "@/lib/api/llm-gateway";
 import { useClientUpgradeSignal } from "@/lib/clientUpgrade";
+import { migrateGatewayDomainOnce } from "@/lib/gatewayDomainMigration";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { extractErrorMessage } from "@/utils/errorUtils";
 import { PlanCheckout } from "./PlanCheckout";
@@ -897,6 +898,11 @@ export function LlmGatewaySubscriptionDock({
   //
   // 关掉转发只有一个入口：用户自己点「结束转发」（以及登出/改密码时的批量清理，
   // 那时 token 已经失效，留着凭据只会让 CLI 一直 401）。
+
+  // 老版本存下的旧网关地址（条目、转发备份）在启动时换成新地址。
+  useEffect(() => {
+    void migrateGatewayDomainOnce();
+  }, []);
 
   // 按规则 1 确保网关条目在当前 app 的列表里。切 app 时也补一次——每个 app 的
   // 列表是分开的。

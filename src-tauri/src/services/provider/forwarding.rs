@@ -616,6 +616,14 @@ pub fn is_forwarding(db: &Database, app_type: &AppType) -> Result<bool, AppError
     Ok(load_backup(db, app_type)?.is_some())
 }
 
+/// 转发期间钉在 live 上的网关地址。没开转发、或旧备份没记这个字段时为 `None`。
+pub fn forwarding_gateway_base_url(
+    db: &Database,
+    app_type: &AppType,
+) -> Result<Option<String>, AppError> {
+    Ok(load_backup(db, app_type)?.and_then(|backup| backup.gateway_base_url))
+}
+
 /// 开启转发：备份 live 现有的 endpoint/key，再只覆盖这两个字段。
 ///
 /// 重复调用是幂等的：备份已存在就不再采集，只把最新 token 覆盖上去。这一点很
@@ -1650,13 +1658,8 @@ ambient-suggestions-enabled = false
     fn refresh_credentials_without_forwarding_is_a_noop() {
         with_test_home(|state| {
             write_live(json!({ "env": { CLAUDE_TOKEN_KEY: "sk-original" } }));
-            refresh_credentials(
-                state,
-                &AppType::Claude,
-                "gw-token",
-                "https://api.fwaii.com",
-            )
-            .expect("refresh without forwarding");
+            refresh_credentials(state, &AppType::Claude, "gw-token", "https://api.fwaii.com")
+                .expect("refresh without forwarding");
             assert_eq!(
                 read_live().pointer("/env/ANTHROPIC_AUTH_TOKEN"),
                 Some(&json!("sk-original"))
