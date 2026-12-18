@@ -50,6 +50,7 @@ import {
   fetchGatewayOrganization,
   fetchGatewayReferral,
   switchGatewayProject,
+  switchGatewaySource,
   saveGatewayOrgCache,
   loadGatewayOrgCache,
   clearGatewayOrgCache,
@@ -76,10 +77,12 @@ import {
   sendEmailCode,
   setGatewayBaseURL,
   verifyEmail,
+  type GatewayAllowanceSource,
   type GatewayLoginChallenge,
   type GatewayLoginResult,
   type GatewayOrganization,
   type GatewayOrgProject,
+  type GatewayProjectSwitchResult,
   type GatewayPeriodPrice,
   type GatewayPlanCatalog,
   type GatewayPlanQuote,
@@ -112,7 +115,20 @@ import {
   type WeekFooterTone,
   type WeekGrant,
 } from "./grantWeeks";
-import { OrgProjectRow, ProjectPicker, currentOrgProject } from "./OrgProjects";
+import {
+  OrgProjectRow,
+  PERSONAL_PICK_ID,
+  ProjectPicker,
+  SourceSwitcher,
+} from "./OrgProjects";
+import {
+  allowanceNotice,
+  currentOrgProject,
+  effectiveSource,
+  hasDualSource,
+  personalHasAllowance,
+  type AllowanceAction,
+} from "./allowanceSource";
 // 价格和陈述规则的文案一律来自服务端：周期列表取 GET /v1/plans 的成品价和
 // 周期名，结账页取 quote 的 amount_due_micros 和 headline，二维码页取下单
 // 响应的 amount_credits。档位描述、能不能买的原因这些句子也在目录里。
@@ -151,6 +167,14 @@ type Screen =
   | "forgot-password"
   | "login-code";
 type AuthMode = "login" | "register";
+
+// 来源提示上按钮的文字。
+const NOTICE_ACTION_LABEL: Record<AllowanceAction, string> = {
+  switch_personal: "切换到个人额度",
+  switch_org: "切回组织额度",
+  buy: "购买套餐",
+  projects: "切换项目",
+};
 
 // 登出里每一步外部调用最多等这么久。够一次正常的本地文件写入或一次网络往返，
 // 又短到卡住时用户不会以为按钮坏了。
@@ -674,6 +698,19 @@ export function LlmGatewaySubscriptionDock({
     () => loadGatewayOrgCache()?.org ?? null,
   );
   const isOrgMember = Boolean(login && org);
+  // 组织成员的两份额度（llm_gateway#858）。老网关不返回来源，usingSource 一律
+  // 是 organization，界面和以前一样；个人用户一律是 personal。
+  //   dualSource        网关支持双来源：显示「额度来源」切换
+  //   usingSource       下一个请求实际扣的那份（effective_source）
+  //   onOrgAllowance    正在扣组织额度 —— 用量按项目算、不按份拆
+  //   personalSub       个人那一份：个人用户就是顶层，组织成员是 personal 键，
+  //                     老网关下组织成员没有（不显示「我的套餐」）
+  const memberOrg = login ? org : null;
+  const dualSource = Boolean(memberOrg && hasDualSource(memberOrg));
+  const usingSource: GatewayAllowanceSource = memberOrg
+    ? effectiveSource(memberOrg)
+    : "personal";
+  const onOrgAllowance = isOrgMember && usingSource === "organization";
   // 邀请好友。null = 没有这个功能（控制台没开或老网关），整块不显示。
   const [referral, setReferral] = useState<GatewayReferral | null>(null);
   // 用量按套餐绑定的厂商分组（服务端 vendors）：Claude、GPT、通用各一组，
@@ -710,7 +747,7 @@ export function LlmGatewaySubscriptionDock({
     .filter((g) => g.five_hour || g.seven_day)
     .map((g) => ({
       ...g,
-      week: isOrgMember
+      week: onOrgAllowance
         ? null
         : splitWeekGrants(plansInVendorGroup(planList, g.vendor, groupVendors)),
     }));
@@ -739,9 +776,26 @@ export function LlmGatewaySubscriptionDock({
       : []),
   ];
   const currentProject = org ? currentOrgProject(org) : null;
-  // 当前项目用不了：没有项目，或者项目没给这个人分额度。
+  // 当前额度用不了：扣组织额度时是没有项目、或者项目没给这个人分额度；扣个人
+  // 额度时是没有生效的个人套餐。
   const projectBlocked =
-    isOrgMember && (!currentProject || !currentProject.has_allowance);
+    isOrgMember &&
+    (onOrgAllowance
+      ? !currentProject || !currentProject.has_allowance
+      : !isActive);
+  // 个人那一份套餐：「我的套餐」、购买屏「已持有」都看它。
+  const personalSub: GatewaySubscriptionStatus | undefined = isOrgMember
+    ? subscription?.personal
+    : subscription;
+  const personalPlanList = personalSub?.plans ?? [];
+  // 额度来源那条提示：组织额度不可用时自动用了个人、组织额度用完、选了个人
+  // 却没有个人套餐。
+  const sourceNotice = memberOrg
+    ? allowanceNotice(memberOrg, subscription)
+    : null;
+  // 正在切换到的来源（切换中显示转圈、其它入口禁用）。
+  const [switchingSource, setSwitchingSource] =
+    useState<GatewayAllowanceSource | null>(null);
   const [switchingProjectId, setSwitchingProjectId] = useState<string | null>(
     null,
   );
@@ -1260,11 +1314,13 @@ requires_openai_auth = true`,
     }
     // 组织成员的 active 由服务端按当前项目算：当前项目有额度才为 true。
     // 个人用户还要看额度是不是这个 app 那一家的：只买了 Claude 的人开 Codex
-    // 转发，开了也只会收到 402。组织成员的额度按项目算，不在这里按厂商拦。
+    // 转发，开了也只会收到 402。组织成员的额度按项目算，不在这里按厂商拦；
+    // 但扣的是个人额度时（effective_source=personal，顶层就是个人那份）照个人
+    // 用户一样按厂商看。
     const appVendor = vendorForApp(app);
     const covered = (sub: GatewaySubscriptionStatus | undefined) =>
       Boolean(sub) &&
-      (isOrgMember
+      (isOrgMember && sub?.effective_source !== "personal"
         ? Boolean(sub?.active)
         : subscriptionCoversVendor(sub!, appVendor));
     if (covered(subscription)) {
@@ -1291,9 +1347,9 @@ requires_openai_auth = true`,
       toast.error("无法确认套餐状态，请检查网络后重试");
       return;
     }
-    // 服务端确认了没有额度。先看是不是组织成员：组织成员不能自己购买（下单
-    // 会被 409 organization_member 打回），该做的是换项目或找管理员。缓存可能
-    // 还停在「不是组织成员」，所以这里重读一次；没问到就退回看缓存。
+    // 服务端确认了没有额度。先看是不是组织成员：组织成员先看组织额度那边
+    // （换项目、找管理员、切回组织）。缓存可能还停在「不是组织成员」，所以
+    // 这里重读一次；没问到就退回看缓存。
     setFwdBusyApp(app);
     let orgNow: GatewayOrganization | null | undefined;
     try {
@@ -1301,16 +1357,35 @@ requires_openai_auth = true`,
     } finally {
       setFwdBusyApp(null);
     }
-    const memberOrg = orgNow === undefined ? org : orgNow;
-    if (login && memberOrg) {
+    const freshOrg = orgNow === undefined ? org : orgNow;
+    if (login && freshOrg) {
+      const sub = fresh.subscription;
       // 缓存还以为不是组织成员、于是按厂商拦下来的那一种：组织额度不分厂商。
-      if (fresh.subscription.active) {
+      if (sub.active && sub.effective_source !== "personal") {
         await startForwarding(app);
         return;
       }
-      revealPanel();
-      promptNoProjectAllowance(memberOrg);
-      return;
+      // 老网关：组织成员只有组织额度，买了个人套餐也用不上。
+      if (!hasDualSource(freshOrg)) {
+        revealPanel();
+        promptNoProjectAllowance(freshOrg);
+        return;
+      }
+      // 双来源：账号屏上那条来源提示说清楚了是哪一份没额度、能怎么办
+      // （切回组织 / 换项目 / 购买）。能靠切换解决的就带过去，别直接推去买。
+      const notice = allowanceNotice(freshOrg, sub);
+      if (
+        notice?.actions.some(
+          (a) =>
+            a === "switch_org" || a === "switch_personal" || a === "projects",
+        )
+      ) {
+        revealPanel();
+        setScreen("account");
+        toast.info(notice.text);
+        return;
+      }
+      // 剩下的只有买个人套餐这一条路：和个人用户走同一个流程。
     }
     // 服务端确认了确实没开通。未验证邮箱的话连购买屏都进不去，goToPurchase 会
     // 改道去验证屏并自己提示原因——这里就别再叠一条「请先购买会员」的 toast。
@@ -1797,8 +1872,8 @@ requires_openai_auth = true`,
     }
   }
 
-  // 组织成员当前项目用不了时的去处：有项目就带去切换屏，没有就只能找管理员。
-  // 绝不提「购买」—— 组织成员买不了。
+  // 老网关下组织成员当前项目用不了时的去处：有项目就带去切换屏，没有就只能
+  // 找管理员。不提「购买」—— 老网关下个人套餐对组织成员不生效。
   function promptNoProjectAllowance(memberOrg: GatewayOrganization) {
     if (memberOrg.projects.length === 0 || !memberOrg.current_project_id) {
       toast.info("还没有加入项目，请联系组织管理员");
@@ -1816,11 +1891,13 @@ requires_openai_auth = true`,
     openProjects();
   }
 
-  // 报价 / 下单 / 兑换被 409 organization_member 打回：本地缓存还以为这是个人
-  // 用户（组织成员看不到这些入口）。重读组织信息，回账号屏换成项目界面。
+  // 报价 / 下单 / 兑换被 409 organization_member 打回：网关还是不许组织成员
+  // 自己买的老版本（llm_gateway#855 之前）。入口照常显示 —— 新网关下组织成员
+  // 可以买个人套餐 —— 这里只是说清楚这一次为什么没成，回账号屏，顺带重读
+  // 组织信息（缓存可能还以为这是个人用户）。
   function handleOrgMemberPurchaseBlocked(
     error: unknown,
-    message = "组织成员的额度由组织分配，不能自己购买",
+    message = "当前网关暂不支持组织成员购买个人套餐，请联系组织管理员",
   ): boolean {
     if (gatewayErrorCode(error) !== "organization_member") return false;
     toast.info(message);
@@ -1841,7 +1918,7 @@ requires_openai_auth = true`,
     setSwitchingProjectId(project.id);
     setProjectSwitchError(null);
     try {
-      let res: { current_project_id: string };
+      let res: GatewayProjectSwitchResult;
       try {
         res = await switchGatewayProject(project.id);
       } catch (error) {
@@ -1849,20 +1926,17 @@ requires_openai_auth = true`,
         await refreshGatewayToken();
         res = await switchGatewayProject(project.id);
       }
-      const next = { ...org, current_project_id: res.current_project_id };
+      // 选项目同时把来源切回组织。老网关不回 current_source，也没有来源可言。
+      const next: GatewayOrganization = {
+        ...org,
+        current_project_id: res.current_project_id ?? project.id,
+        ...(hasDualSource(org)
+          ? { current_source: res.current_source ?? "organization" }
+          : {}),
+      };
       saveGatewayOrgCache(next);
       setOrg(next);
-      // /v1/subscription 和 /api/oauth/usage 都按当前项目算。先把两份都换成
-      // 新项目的再回账号屏：否则用量卡会顶着新项目的名字显示旧项目的数字，
-      // 转发判断用的 active 也还是旧项目的。读失败不挡切换 —— 服务端已经切了。
-      await Promise.allSettled([
-        refreshSubscription(),
-        fetchGatewayUsage().then((u) => {
-          saveGatewayUsageCache(u);
-          setUsage(u);
-          setUsageFetchedAt(Date.now());
-        }),
-      ]);
+      await reloadAfterSourceChange(hasDualSource(org));
       toast.success(
         project.has_allowance
           ? `已切换到「${project.name}」`
@@ -1883,6 +1957,90 @@ requires_openai_auth = true`,
       }
     } finally {
       setSwitchingProjectId(null);
+    }
+  }
+
+  // 切换项目 / 来源之后重读。/v1/subscription 和 /api/oauth/usage 都按此刻
+  // 扣的那份算，先把两份都换成新的再回账号屏：否则用量卡会顶着新项目的名字
+  // 显示旧项目的数字，转发判断用的 active 也还是旧的。双来源时组织信息也重读
+  // —— effective_source 和不可用原因只有服务端知道。读失败不挡切换 ——
+  // 服务端已经切了。
+  async function reloadAfterSourceChange(withOrg: boolean) {
+    await Promise.allSettled([
+      refreshSubscription(),
+      fetchGatewayUsage().then((u) => {
+        saveGatewayUsageCache(u);
+        setUsage(u);
+        setUsageFetchedAt(Date.now());
+      }),
+      ...(withOrg ? [reloadOrg()] : []),
+    ]);
+  }
+
+  // 切换额度来源（组织 / 个人）。和切项目一样不做乐观更新。
+  async function handlePickSource(source: GatewayAllowanceSource) {
+    if (switchingSource || switchingProjectId || !org) return;
+    setSwitchingSource(source);
+    if (source === "personal") setSwitchingProjectId(PERSONAL_PICK_ID);
+    setProjectSwitchError(null);
+    try {
+      let res: GatewayProjectSwitchResult;
+      try {
+        res = await switchGatewaySource(source);
+      } catch (error) {
+        if (gatewayErrorStatus(error) !== 401) throw error;
+        await refreshGatewayToken();
+        res = await switchGatewaySource(source);
+      }
+      const next: GatewayOrganization = {
+        ...org,
+        current_project_id: res.current_project_id ?? org.current_project_id,
+        current_source: res.current_source ?? source,
+      };
+      saveGatewayOrgCache(next);
+      setOrg(next);
+      await reloadAfterSourceChange(true);
+      toast.success(
+        source === "personal"
+          ? personalHasAllowance(next, subscription)
+            ? "已切换到个人额度"
+            : "已切换到个人额度，但你还没有个人套餐"
+          : "已切换到组织额度",
+      );
+      setScreen("account");
+    } catch (error) {
+      const code = gatewayErrorCode(error);
+      if (code === "not_org_member") {
+        toast.error("你已不在这个组织里");
+        void reloadOrg();
+      } else if (code === "project_forbidden") {
+        toast.error("切换失败：你已不在当前项目里，列表已刷新");
+        void reloadOrg();
+      } else {
+        setProjectSwitchError("切换失败，请检查网络后重试；额度来源没有变化");
+        toast.error("切换失败，请检查网络后重试");
+      }
+    } finally {
+      setSwitchingSource(null);
+      setSwitchingProjectId(null);
+    }
+  }
+
+  // 来源提示上的按钮。
+  function handleNoticeAction(action: AllowanceAction) {
+    switch (action) {
+      case "switch_personal":
+        void handlePickSource("personal");
+        return;
+      case "switch_org":
+        void handlePickSource("organization");
+        return;
+      case "projects":
+        openProjects();
+        return;
+      case "buy":
+        void goToPurchase();
+        return;
     }
   }
 
@@ -2088,7 +2246,12 @@ requires_openai_auth = true`,
         goToVerifyEmail();
         return;
       }
-      if (handleOrgMemberPurchaseBlocked(error, "组织成员不能使用兑换码")) {
+      if (
+        handleOrgMemberPurchaseBlocked(
+          error,
+          "当前网关暂不支持组织成员使用兑换码，请联系组织管理员",
+        )
+      ) {
         return;
       }
       toast.error(
@@ -2358,9 +2521,11 @@ requires_openai_auth = true`,
                             .map((app) => APP_DISPLAY_NAME[app])
                             .join("、")}`
                         : "已登录 · 在主界面点应用即可开启转发") +
-                    (isOrgMember && currentProject
-                      ? ` · ${currentProject.name}`
-                      : "");
+                    (isOrgMember && !onOrgAllowance
+                      ? " · 个人额度"
+                      : isOrgMember && currentProject
+                        ? ` · ${currentProject.name}`
+                        : "");
 
   const inputCls =
     "w-full rounded-lg border bg-muted/40 px-3 py-2 text-sm outline-none transition focus:border-primary focus:bg-background focus:ring-2 focus:ring-primary/20";
@@ -2386,7 +2551,11 @@ requires_openai_auth = true`,
           {isOrgMember && (
             <span className="font-normal text-muted-foreground">
               {" · "}
-              {currentProject ? currentProject.name : "未加入项目"}
+              {!onOrgAllowance
+                ? "个人额度"
+                : currentProject
+                  ? currentProject.name
+                  : "未加入项目"}
             </span>
           )}
         </span>
@@ -2621,9 +2790,10 @@ requires_openai_auth = true`,
                   )}
                 </div>
               </div>
-              {/* 组织成员的套餐名是「组织名 · 当前项目名」，不是 tier（服务端
-                  暂时回 enterprise，对用户没有意义）。 */}
-              {isOrgMember && org ? (
+              {/* 组织成员扣组织额度时，套餐名是「组织名 · 当前项目名」，不是
+                  tier（服务端暂时回 enterprise，对用户没有意义）。扣个人额度
+                  时顶层就是个人那份，和个人用户一样显示套餐名。 */}
+              {onOrgAllowance && org ? (
                 <span
                   className="max-w-[60%] flex-none truncate rounded-full bg-primary/10 px-2 py-0.5 text-[11px] font-semibold text-primary"
                   title={`${org.organization.name} · ${currentProject?.name ?? "未加入项目"}`}
@@ -2658,13 +2828,52 @@ requires_openai_auth = true`,
 
             {/* 订阅层和加量包分开显示。平铺的话用户分不清哪张是「我的档位」、
                 哪张是临时补的量，点「换档」时不知道会换掉哪一个。 */}
-            {/* 组织成员没有个人套餐：额度来自项目，套餐、购买、兑换码一概不显示，
-                界面上也就不会出现金额。 */}
             {org && <OrgProjectRow org={org} onOpen={openProjects} />}
 
-            {!isOrgMember && subscription && (
+            {/* 组织成员的两份额度各自一张卡，点卡片切换（llm_gateway#858）。
+                老网关没有个人额度可言，不显示。 */}
+            {dualSource && org && (
+              <SourceSwitcher
+                org={org}
+                switching={switchingSource}
+                onPick={(source) => void handlePickSource(source)}
+                formatReset={formatReset}
+              />
+            )}
+            {sourceNotice && (
+              <div
+                className="mb-3.5 flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5"
+                role="status"
+              >
+                <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+                  {sourceNotice.text}
+                </div>
+                {sourceNotice.actions.length > 0 && (
+                  <div className="flex flex-none flex-col gap-1.5">
+                    {sourceNotice.actions.map((action) => (
+                      <button
+                        key={action}
+                        type="button"
+                        className="rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:brightness-105 disabled:opacity-60"
+                        disabled={
+                          switchingSource != null ||
+                          (action === "buy" && (busy || upgradeRequired))
+                        }
+                        onClick={() => handleNoticeAction(action)}
+                      >
+                        {NOTICE_ACTION_LABEL[action]}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* 个人套餐。组织成员只在网关返回了 personal 时才有（老网关下组织
+                成员的额度全部来自项目）。 */}
+            {personalSub && (
               <PlanSections
-                subscription={subscription}
+                subscription={personalSub}
                 onSwitchPlan={
                   // 老网关不做换档判定，给个换档入口只会让人点进去买到
                   // 一份并行叠加的套餐。版本过旧同理：点进去也买不成。
@@ -2685,7 +2894,7 @@ requires_openai_auth = true`,
 
             {/* 未验证提示。说清楚挡的是什么（下单），别只写「请验证邮箱」——
                 不然人不知道为什么要验，也不知道不验会怎样。 */}
-            {!isOrgMember && !emailVerified && (
+            {!emailVerified && (
               <div className="mb-3.5 flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5">
                 <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
                   邮箱尚未验证，暂时无法购买套餐
@@ -2702,34 +2911,37 @@ requires_openai_auth = true`,
 
             {/* account usage — one total for our custom plan (5h + weekly),
                 sourced from the gateway; same figure the provider footer shows */}
-            {isOrgMember && !currentProject && (
+            {onOrgAllowance && !currentProject && (
               <div className="mb-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
                 还没有加入项目，请联系组织管理员。加入后这里会显示项目和用量。
               </div>
             )}
-            {isOrgMember && currentProject && !currentProject.has_allowance && (
-              <div className="mb-3.5 flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5">
-                <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
-                  {org?.projects.some((p) => p.has_allowance)
-                    ? `「${currentProject.name}」这个项目没有给你分配额度，可以切换到其他项目。`
-                    : "你所在的项目都没有额度，请联系组织管理员。"}
+            {onOrgAllowance &&
+              currentProject &&
+              !currentProject.has_allowance && (
+                <div className="mb-3.5 flex items-center gap-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5">
+                  <div className="min-w-0 flex-1 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
+                    {org?.projects.some((p) => p.has_allowance)
+                      ? `「${currentProject.name}」这个项目没有给你分配额度，可以切换到其他项目。`
+                      : "你所在的项目都没有额度，请联系组织管理员。"}
+                  </div>
+                  {org?.projects.some(
+                    (p) => p.id !== currentProject.id && p.has_allowance,
+                  ) && (
+                    <button
+                      type="button"
+                      className="flex-none rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:brightness-105"
+                      onClick={openProjects}
+                    >
+                      切换项目
+                    </button>
+                  )}
                 </div>
-                {org?.projects.some(
-                  (p) => p.id !== currentProject.id && p.has_allowance,
-                ) && (
-                  <button
-                    type="button"
-                    className="flex-none rounded-lg bg-amber-500 px-2.5 py-1.5 text-xs font-semibold text-white transition hover:brightness-105"
-                    onClick={openProjects}
-                  >
-                    切换项目
-                  </button>
-                )}
-              </div>
-            )}
-            {/* 组织成员的 /api/oauth/usage（含按模型拆分）由服务端按当前项目算，
-                同一张卡，标题带上项目名。项目没额度时上面的提示代替这张卡。 */}
-            {(isOrgMember ? currentProject?.has_allowance : isActive) &&
+              )}
+            {/* 组织成员的 /api/oauth/usage（含按模型拆分）由服务端按此刻扣的那份
+                算：扣组织额度时是当前项目，标题带上项目名，项目没额度时上面的
+                提示代替这张卡；扣个人额度时和个人用户一样按份拆开。 */}
+            {(onOrgAllowance ? currentProject?.has_allowance : isActive) &&
               usage &&
               usageGroups.length > 0 && (
                 <div
@@ -2737,9 +2949,11 @@ requires_openai_auth = true`,
                 >
                   <div className="flex items-center justify-between gap-2 text-[11px] font-medium text-muted-foreground">
                     <span className="truncate">
-                      {isOrgMember && currentProject
+                      {onOrgAllowance && currentProject
                         ? `用量 · ${currentProject.name}`
-                        : "用量"}
+                        : isOrgMember
+                          ? "用量 · 个人额度"
+                          : "用量"}
                     </span>
                     {usageIsStale && usageFetchedAt && (
                       <span
@@ -2882,43 +3096,42 @@ requires_openai_auth = true`,
               <>
                 {/* 版本过旧提示。挡的只有购买 —— 上面的转发开关照常可用，说清楚
                     这一点，不然人会以为整个客户端废了。 */}
-                {!isOrgMember && upgradeRequired && (
+                {upgradeRequired && (
                   <div className="mt-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2.5 text-[11px] leading-relaxed text-amber-700 dark:text-amber-300">
                     当前版本过旧，暂时无法购买套餐。请更新到最新版本后再试 ——
                     转发和其它功能不受影响。
                   </div>
                 )}
 
-                {/* purchase */}
-                {!isOrgMember && (
-                  <>
-                    <button
-                      className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg border border-border bg-muted/40 py-2.5 font-medium transition hover:border-border/80 hover:bg-muted disabled:opacity-60"
-                      disabled={busy || upgradeRequired}
-                      onClick={() => void goToPurchase()}
-                    >
-                      {busy ? (
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                      ) : (
-                        <ShoppingBag className="h-4 w-4" />
-                      )}
-                      购买套餐
-                    </button>
+                {/* purchase。组织成员也能买：买的是个人套餐，组织额度不可用或
+                    切到个人时扣它（llm_gateway#855）。 */}
+                <>
+                  <button
+                    className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-lg border border-border bg-muted/40 py-2.5 font-medium transition hover:border-border/80 hover:bg-muted disabled:opacity-60"
+                    disabled={busy || upgradeRequired}
+                    onClick={() => void goToPurchase()}
+                  >
+                    {busy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <ShoppingBag className="h-4 w-4" />
+                    )}
+                    购买套餐
+                  </button>
 
-                    {/* 兑换码入口。做成次要样式：绝大多数人没有码，它不该和购买抢
+                  {/* 兑换码入口。做成次要样式：绝大多数人没有码，它不该和购买抢
                     注意力，但有码的人得找得到。 */}
-                    <button
-                      className="mt-2 w-full rounded-lg py-2 text-xs text-muted-foreground transition hover:text-foreground disabled:opacity-60"
-                      disabled={busy}
-                      onClick={() => {
-                        setRedeemInput("");
-                        setScreen("redeem");
-                      }}
-                    >
-                      使用兑换码
-                    </button>
-                  </>
-                )}
+                  <button
+                    className="mt-2 w-full rounded-lg py-2 text-xs text-muted-foreground transition hover:text-foreground disabled:opacity-60"
+                    disabled={busy}
+                    onClick={() => {
+                      setRedeemInput("");
+                      setScreen("redeem");
+                    }}
+                  >
+                    使用兑换码
+                  </button>
+                </>
 
                 {!isOrgMember && referral && (
                   <ReferralCard referral={referral} />
@@ -2975,6 +3188,11 @@ requires_openai_auth = true`,
                 switchingId={switchingProjectId}
                 error={projectSwitchError}
                 onPick={(p) => void handlePickProject(p)}
+                onPickPersonal={
+                  dualSource
+                    ? () => void handlePickSource("personal")
+                    : undefined
+                }
                 onBack={() => setScreen("account")}
                 formatReset={formatReset}
               />
@@ -3177,7 +3395,7 @@ requires_openai_auth = true`,
                 </div>
                 <div className="flex flex-col gap-2">
                   {catalogVendors.map((v) => {
-                    const held = planList.find(
+                    const held = personalPlanList.find(
                       (p) =>
                         planRole(p) === "subscription" &&
                         !p.pending &&
