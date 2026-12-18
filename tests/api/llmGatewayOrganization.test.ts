@@ -6,6 +6,8 @@ import {
   loadGatewayOrgCache,
   saveGatewayOrgCache,
   switchGatewayProject,
+  switchGatewaySource,
+  fetchGatewaySubscription,
   type GatewayOrganization,
 } from "@/lib/api/llm-gateway";
 
@@ -115,6 +117,74 @@ describe("switchGatewayProject", () => {
     expect(error).toBeInstanceOf(GatewayApiError);
     expect(error.status).toBe(403);
     expect(error.code).toBe("project_forbidden");
+  });
+});
+
+// 双来源（llm_gateway#858）：组织成员同时持有组织和个人两份额度。
+describe("双来源", () => {
+  const DUAL_ORG: GatewayOrganization = {
+    ...ORG,
+    current_source: "organization",
+    effective_source: "personal",
+    organization_unavailable: "pool_lapsed",
+    personal: {
+      has_allowance: true,
+      five_hour: { used_percent: 12.5, resets_at: "2026-10-16T10:00:00Z" },
+      week: { used_percent: 3, resets_at: "2026-10-20T13:15:00Z" },
+    },
+  };
+
+  it("组织信息里的来源、不可用原因和个人额度原样保留", async () => {
+    mockFetchOnce(200, DUAL_ORG);
+    await expect(fetchGatewayOrganization()).resolves.toEqual(DUAL_ORG);
+  });
+
+  it("PUT source 切换来源，回包带 current_source", async () => {
+    mockFetchOnce(200, {
+      current_project_id: "prj_core",
+      current_source: "personal",
+    });
+    await expect(switchGatewaySource("personal")).resolves.toEqual({
+      current_project_id: "prj_core",
+      current_source: "personal",
+    });
+    expect(captured[0].url).toBe("https://gw.test/v1/me/organization/project");
+    expect(captured[0].init.method).toBe("PUT");
+    expect(JSON.parse(String(captured[0].init.body))).toEqual({
+      source: "personal",
+    });
+  });
+
+  it("切回组织：PUT source=organization", async () => {
+    mockFetchOnce(200, {
+      current_project_id: "prj_core",
+      current_source: "organization",
+    });
+    await switchGatewaySource("organization");
+    expect(JSON.parse(String(captured[0].init.body))).toEqual({
+      source: "organization",
+    });
+  });
+
+  it("/v1/subscription 的两份额度与来源原样保留", async () => {
+    const body = {
+      subscription: {
+        active: true,
+        tier: "pro",
+        plans: [],
+        current_source: "organization",
+        effective_source: "personal",
+        organization_unavailable: "pool_lapsed",
+        organization: { active: false, tier: "enterprise", plans: [] },
+        personal: { active: true, tier: "pro", plans: [] },
+      },
+    };
+    mockFetchOnce(200, body);
+    const res = await fetchGatewaySubscription();
+    expect(res.subscription.effective_source).toBe("personal");
+    expect(res.subscription.organization_unavailable).toBe("pool_lapsed");
+    expect(res.subscription.organization?.active).toBe(false);
+    expect(res.subscription.personal?.tier).toBe("pro");
   });
 });
 

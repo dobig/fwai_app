@@ -130,6 +130,45 @@ export interface GatewaySubscriptionStatus {
   label?: string;
   // 「总用量 15× Starter（含额外额度）」，服务端写好的整句。
   usage_text?: string;
+  // 以下只有组织成员才有（llm_gateway#858），个人用户和老网关都不返回。
+  // 组织成员同时持有两份额度：组织（当前项目分的）和个人（自己买的套餐、
+  // 加量包）。顶层那些字段是**下一个请求会扣的那一份**（effective_source）的。
+  //   current_source            成员自己选的来源
+  //   effective_source          下一个请求实际扣哪一份：选了个人，或者组织
+  //                             额度不可用时是 personal，否则是 organization
+  //   organization_unavailable  组织额度为什么不可用；可用时不带
+  //   organization / personal   两份各自的状态，各有独立的 5 小时和周限额
+  current_source?: GatewayAllowanceSource;
+  effective_source?: GatewayAllowanceSource;
+  organization_unavailable?: GatewayOrgUnavailableReason;
+  organization?: GatewaySubscriptionScope;
+  personal?: GatewaySubscriptionScope;
+}
+
+// 额度来源。组织成员可以在「组织」和「个人」之间选，个人用户只有 personal。
+export type GatewayAllowanceSource = "organization" | "personal";
+
+// 组织额度不可用的原因（服务端的枚举，见 organizationUnavailableText）。
+// 留着 string：以后服务端加了新原因，老客户端照样能显示一句通用的话。
+export type GatewayOrgUnavailableReason =
+  | "organization_disabled"
+  | "member_disabled"
+  | "no_project"
+  | "pool_lapsed"
+  | "no_allocation"
+  | (string & {});
+
+// 一份额度（组织或个人）的状态，字段含义同 GatewaySubscriptionStatus 顶层。
+// plans 里每份的 five_hour_* / week_* 按它自己那一份算。
+export interface GatewaySubscriptionScope {
+  active: boolean;
+  tier?: string;
+  usage_micros_per_5h?: number;
+  usage_micros_per_week?: number;
+  valid_until?: string;
+  plans?: GatewaySubscriptionPlan[];
+  label?: string;
+  usage_text?: string;
 }
 
 export interface GatewayLoginResult extends GatewayTokens {
@@ -1222,6 +1261,25 @@ export interface GatewayOrganization {
   // null：组织成员还没有被加入任何项目。
   current_project_id: string | null;
   projects: GatewayOrgProject[];
+  // 以下四项老网关不返回（llm_gateway#858）。读取一律走 allowanceSource.ts
+  // 里的函数，别直接读：缺省时要退回「只有组织额度」的老行为。
+  //   current_source            成员选的来源。选了个人时 current_project_id
+  //                             照样保留，切回组织就回到那个项目
+  //   effective_source          下一个请求实际扣哪一份
+  //   organization_unavailable  组织额度为什么用不了；能用时是 null
+  //   personal                  个人额度（自己的套餐 + 加量包）的汇总用量
+  current_source?: GatewayAllowanceSource;
+  effective_source?: GatewayAllowanceSource;
+  organization_unavailable?: GatewayOrgUnavailableReason | null;
+  personal?: GatewayPersonalAllowance;
+}
+
+// 组织成员自己的个人额度，形状同项目：只有百分比。
+export interface GatewayPersonalAllowance {
+  // false：没有生效的个人套餐。
+  has_allowance: boolean;
+  five_hour: GatewayProjectWindow | null;
+  week: GatewayProjectWindow | null;
 }
 
 // fetchGatewayOrganization 读当前用户的组织与项目。不是组织成员返回 null。
@@ -1295,14 +1353,34 @@ export async function fetchGatewayReferral(): Promise<GatewayReferral | null> {
   };
 }
 
-// switchGatewayProject 切换当前项目。不是该用户所在的项目时服务端回 403
-// project_forbidden（多半是刚被移出），由调用方提示并重拉列表。
+// PUT /v1/me/organization/project 的回包。current_source 老网关不返回。
+export interface GatewayProjectSwitchResult {
+  current_project_id: string | null;
+  current_source?: GatewayAllowanceSource;
+}
+
+// switchGatewayProject 切换当前项目，同时把额度来源切回组织。不是该用户所在
+// 的项目时服务端回 403 project_forbidden（多半是刚被移出），由调用方提示并
+// 重拉列表。
 export async function switchGatewayProject(
   projectId: string,
-): Promise<{ current_project_id: string }> {
-  return gatewayRequest<{ current_project_id: string }>(
+): Promise<GatewayProjectSwitchResult> {
+  return gatewayRequest<GatewayProjectSwitchResult>(
     "/v1/me/organization/project",
     { method: "PUT", body: JSON.stringify({ project_id: projectId }) },
+    true,
+  );
+}
+
+// switchGatewaySource 切换额度来源（llm_gateway#858）。切到个人时当前项目
+// 保留，切回组织就回到那个项目。老网关不认识 source，会回 400 —— 但老网关
+// 也不返回 personal，界面上根本没有这个入口。
+export async function switchGatewaySource(
+  source: GatewayAllowanceSource,
+): Promise<GatewayProjectSwitchResult> {
+  return gatewayRequest<GatewayProjectSwitchResult>(
+    "/v1/me/organization/project",
+    { method: "PUT", body: JSON.stringify({ source }) },
     true,
   );
 }

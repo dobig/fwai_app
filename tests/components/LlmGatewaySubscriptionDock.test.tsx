@@ -3120,7 +3120,8 @@ describe("LlmGatewaySubscriptionDock Claude Desktop", () => {
 
 // 组织成员：额度来自项目，请求只扣当前项目的。盯的是几件事：
 // 1. 不是组织成员时界面和以前一模一样；
-// 2. 组织成员看不到个人套餐、购买、兑换码，界面上没有金额；
+// 2. 老网关下组织成员看不到个人套餐，界面上没有金额；购买、兑换码入口照常
+//    （llm_gateway#855 起组织成员可以买个人套餐），老网关回 409 时说清楚；
 // 3. 切换只跟服务端确认过的结果走，失败时说清楚、不乱改当前项目；
 // 4. 组织成员开转发不会被「请先购买会员」挡住。
 function orgFixture(
@@ -3279,7 +3280,7 @@ describe("LlmGatewaySubscriptionDock 组织项目", () => {
     expect(screen.getByText("使用兑换码")).toBeInTheDocument();
   });
 
-  it("组织成员：套餐名是组织 · 项目，用量（含按模型拆分）是当前项目的，没有购买和金额", async () => {
+  it("组织成员：套餐名是组织 · 项目，用量（含按模型拆分）是当前项目的，没有金额，购买入口照常", async () => {
     seedActivePlan();
     mockOrg();
     mockProjectUsage(() => "prj_core");
@@ -3294,9 +3295,12 @@ describe("LlmGatewaySubscriptionDock 组织项目", () => {
     expect(
       screen.getByTitle("Acme AI 研发中心 · 核心模型"),
     ).toBeInTheDocument();
-    expect(screen.queryByText("购买套餐")).toBeNull();
-    expect(screen.queryByText("使用兑换码")).toBeNull();
+    // 组织成员也能买个人套餐（llm_gateway#855），入口不藏。
+    expect(screen.getByText("购买套餐")).toBeInTheDocument();
+    expect(screen.getByText("使用兑换码")).toBeInTheDocument();
+    // 老网关不返回 personal：没有「我的套餐」，也没有来源切换。
     expect(screen.queryByText("我的套餐")).toBeNull();
+    expect(screen.queryByText("额度来源")).toBeNull();
     expect(document.body.textContent).not.toMatch(/\$/);
   });
 
@@ -3310,7 +3314,9 @@ describe("LlmGatewaySubscriptionDock 组织项目", () => {
     renderDock();
 
     expect(await projectRow()).toHaveTextContent("核心模型");
-    expect(screen.queryByText("购买套餐")).toBeNull();
+    expect(
+      screen.getByTitle("Acme AI 研发中心 · 核心模型"),
+    ).toBeInTheDocument();
   });
 
   it("网络错误时保留缓存，不把组织成员当成个人用户", async () => {
@@ -3325,7 +3331,9 @@ describe("LlmGatewaySubscriptionDock 组织项目", () => {
       expect(gateway.fetchGatewayOrganization).toHaveBeenCalled(),
     );
     expect(await projectRow()).toHaveTextContent("核心模型");
-    expect(screen.queryByText("购买套餐")).toBeNull();
+    expect(
+      screen.getByTitle("Acme AI 研发中心 · 核心模型"),
+    ).toBeInTheDocument();
   });
 
   it("切换项目：PUT 成功后重读订阅与用量，回账号屏显示新项目的数字", async () => {
@@ -3585,7 +3593,7 @@ describe("LlmGatewaySubscriptionDock 组织项目", () => {
     expect(providersApi.startForwarding).not.toHaveBeenCalled();
   });
 
-  it("下单被 409 organization_member 打回：提示不能自己购买，回账号屏并重读组织信息", async () => {
+  it("老网关下单回 409 organization_member：提示网关不支持，回账号屏并重读组织信息", async () => {
     seedActivePlan();
     vi.spyOn(gateway, "fetchGatewaySubscription").mockResolvedValue(
       serverSaysActive(),
@@ -3604,7 +3612,7 @@ describe("LlmGatewaySubscriptionDock 组织项目", () => {
 
     await waitFor(() =>
       expect(toasts.info).toHaveBeenCalledWith(
-        "组织成员的额度由组织分配，不能自己购买",
+        "当前网关暂不支持组织成员购买个人套餐，请联系组织管理员",
       ),
     );
     await waitFor(() => expect(fetchOrg).toHaveBeenCalled());
@@ -3633,7 +3641,7 @@ describe("LlmGatewaySubscriptionDock 组织项目", () => {
     );
   });
 
-  it("兑换被 409 organization_member 打回：提示不能使用兑换码，回账号屏", async () => {
+  it("老网关兑换回 409 organization_member：提示网关不支持，回账号屏", async () => {
     seedActivePlan();
     vi.spyOn(gateway, "redeemPromoCode").mockRejectedValue(
       new GatewayApiError(409, "organization_member"),
@@ -3649,7 +3657,9 @@ describe("LlmGatewaySubscriptionDock 组织项目", () => {
     await userEvent.click(screen.getByRole("button", { name: "兑换" }));
 
     await waitFor(() =>
-      expect(toasts.info).toHaveBeenCalledWith("组织成员不能使用兑换码"),
+      expect(toasts.info).toHaveBeenCalledWith(
+        "当前网关暂不支持组织成员使用兑换码，请联系组织管理员",
+      ),
     );
     await waitFor(() => expect(fetchOrg).toHaveBeenCalled());
     expect(await projectRow()).toHaveTextContent("核心模型");
@@ -3657,7 +3667,7 @@ describe("LlmGatewaySubscriptionDock 组织项目", () => {
     expect(toasts.error).not.toHaveBeenCalled();
   });
 
-  it("报价被 409 organization_member 打回：提示不能自己购买，回账号屏", async () => {
+  it("老网关报价回 409 organization_member：提示网关不支持，回账号屏，入口不藏", async () => {
     seedActivePlan();
     vi.spyOn(gateway, "fetchGatewaySubscription").mockResolvedValue(
       serverSaysActive(),
@@ -3675,11 +3685,11 @@ describe("LlmGatewaySubscriptionDock 组织项目", () => {
 
     await waitFor(() =>
       expect(toasts.info).toHaveBeenCalledWith(
-        "组织成员的额度由组织分配，不能自己购买",
+        "当前网关暂不支持组织成员购买个人套餐，请联系组织管理员",
       ),
     );
     expect(await projectRow()).toHaveTextContent("核心模型");
-    expect(screen.queryByText("购买套餐")).toBeNull();
+    expect(screen.getByText("购买套餐")).toBeInTheDocument();
   });
 
   it("窗口回到前台时重读组织信息", async () => {
@@ -3707,6 +3717,296 @@ describe("LlmGatewaySubscriptionDock 组织项目", () => {
     await userEvent.click(await screen.findByText("登出"));
 
     await waitFor(() => expect(gateway.loadGatewayOrgCache()).toBeNull());
+  });
+});
+
+// 双来源（llm_gateway#858）：组织成员同时持有组织和个人两份额度，选扣哪一份。
+// 个人用户和老网关看不到任何变化（上面那组 case 盯着）。
+function dualOrgFixture(
+  patch: Partial<gateway.GatewayOrganization> = {},
+): gateway.GatewayOrganization {
+  return orgFixture({
+    current_source: "organization",
+    effective_source: "organization",
+    organization_unavailable: null,
+    personal: {
+      has_allowance: true,
+      five_hour: { used_percent: 12.5, resets_at: "2026-10-16T10:00:00Z" },
+      week: { used_percent: 3, resets_at: "2026-10-20T13:15:00Z" },
+    },
+    ...patch,
+  });
+}
+
+function personalPlan(): gateway.GatewaySubscriptionPlan {
+  return {
+    grant_id: "g_personal",
+    tier: "pro",
+    label: "$100",
+    role: "subscription",
+    usage_micros_per_5h: 1,
+    usage_micros_per_week: 1,
+    valid_from: "2026-01-01T00:00:00Z",
+    valid_until: "2099-01-01T00:00:00Z",
+  };
+}
+
+// 组织成员的 /v1/subscription：顶层是此刻扣的那份，另外带两份各自的状态。
+function seedDualSubscription(
+  patch: Partial<gateway.GatewaySubscriptionStatus> = {},
+) {
+  seedActivePlan();
+  const login = JSON.parse(localStorage.getItem(LOGIN_KEY)!);
+  login.subscription = {
+    active: true,
+    tier: "enterprise",
+    current_source: "organization",
+    effective_source: "organization",
+    organization: { active: true, tier: "enterprise" },
+    personal: { active: true, tier: "pro", plans: [personalPlan()] },
+    ...patch,
+  } satisfies gateway.GatewaySubscriptionStatus;
+  localStorage.setItem(LOGIN_KEY, JSON.stringify(login));
+  vi.spyOn(gateway, "fetchGatewaySubscription").mockResolvedValue({
+    subscription: login.subscription,
+    user: serverSaysActive().user,
+  });
+}
+
+const sourceCard = (name: RegExp) => screen.findByRole("radio", { name });
+
+describe("LlmGatewaySubscriptionDock 双来源", () => {
+  it("个人用户没有来源切换", async () => {
+    seedActivePlan();
+    renderDock();
+
+    expect(await screen.findByText("购买套餐")).toBeInTheDocument();
+    await waitFor(() =>
+      expect(gateway.fetchGatewayOrganization).toHaveBeenCalled(),
+    );
+    expect(screen.queryByText("额度来源")).toBeNull();
+    expect(screen.queryByRole("radio")).toBeNull();
+  });
+
+  it("组织成员：两份额度各一张卡，各自的 5 小时和 7 天；个人套餐和购买入口都在", async () => {
+    seedDualSubscription();
+    mockOrg(dualOrgFixture());
+    renderDock();
+
+    const orgCard = await sourceCard(/组织额度/);
+    const personalCard = await sourceCard(/个人额度/);
+    expect(orgCard).toHaveAttribute("aria-checked", "true");
+    expect(orgCard).toHaveTextContent("核心模型");
+    expect(orgCard).toHaveTextContent("41%");
+    expect(orgCard).toHaveTextContent("8%");
+    expect(personalCard).toHaveAttribute("aria-checked", "false");
+    expect(personalCard).toHaveTextContent("12.5%");
+    expect(personalCard).toHaveTextContent("3%");
+    // 个人套餐来自 subscription.personal，不是顶层（顶层此刻是组织那份）。
+    expect(screen.getByText("我的套餐")).toBeInTheDocument();
+    expect(screen.getByText("购买套餐")).toBeInTheDocument();
+    expect(screen.getByText("使用兑换码")).toBeInTheDocument();
+    expect(screen.queryByRole("status")).toBeNull();
+  });
+
+  it("点个人额度卡：PUT source=personal，重读组织与订阅", async () => {
+    seedDualSubscription();
+    mockOrg(dualOrgFixture());
+    const put = vi.spyOn(gateway, "switchGatewaySource").mockResolvedValue({
+      current_project_id: "prj_core",
+      current_source: "personal",
+    });
+    renderDock();
+
+    const personalCard = await sourceCard(/个人额度/);
+    // 服务端此后说扣的是个人。
+    const fetchOrg = mockOrg(
+      dualOrgFixture({
+        current_source: "personal",
+        effective_source: "personal",
+      }),
+    );
+    fetchOrg.mockClear();
+    const fetchSub = vi.mocked(gateway.fetchGatewaySubscription);
+    fetchSub.mockClear();
+    await userEvent.click(personalCard);
+
+    await waitFor(() => expect(put).toHaveBeenCalledWith("personal"));
+    await waitFor(() =>
+      expect(toasts.success).toHaveBeenCalledWith("已切换到个人额度"),
+    );
+    // effective_source 只有服务端知道：组织信息和订阅都要重读。
+    expect(fetchOrg).toHaveBeenCalled();
+    expect(fetchSub).toHaveBeenCalled();
+    await waitFor(async () =>
+      expect(await sourceCard(/个人额度/)).toHaveAttribute(
+        "aria-checked",
+        "true",
+      ),
+    );
+    // 项目没变，只是来源换了：外面那一行仍写着项目。
+    expect(await projectRow()).toHaveTextContent("核心模型");
+  });
+
+  it("组织额度不可用、网关自动用个人：提示原因", async () => {
+    seedDualSubscription({ effective_source: "personal" });
+    mockOrg(
+      dualOrgFixture({
+        effective_source: "personal",
+        organization_unavailable: "pool_lapsed",
+      }),
+    );
+    renderDock();
+
+    expect(
+      await screen.findByText(
+        "组织额度暂不可用（组织的额度已到期），正在使用个人套餐",
+      ),
+    ).toBeInTheDocument();
+    // 组织那张卡仍是「已选」，个人那张标「使用中」。
+    expect(await sourceCard(/组织额度/)).toHaveAttribute(
+      "aria-checked",
+      "true",
+    );
+    expect(await sourceCard(/个人额度/)).toHaveTextContent("使用中");
+  });
+
+  it("组织额度用完、有个人套餐：给「切换到个人额度」，点了就切", async () => {
+    seedDualSubscription();
+    const exhausted = dualOrgFixture();
+    exhausted.projects[0].week = {
+      used_percent: 100,
+      resets_at: "2026-10-20T13:15:00Z",
+    };
+    mockOrg(exhausted);
+    const put = vi.spyOn(gateway, "switchGatewaySource").mockResolvedValue({
+      current_project_id: "prj_core",
+      current_source: "personal",
+    });
+    renderDock();
+
+    expect(
+      await screen.findByText(
+        "「核心模型」的本周额度已用完，可以切换到个人额度继续使用。",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(
+      screen.getByRole("button", { name: "切换到个人额度" }),
+    );
+    await waitFor(() => expect(put).toHaveBeenCalledWith("personal"));
+  });
+
+  it("组织额度用完、没有个人套餐：给购买，不给切换", async () => {
+    seedDualSubscription({ personal: { active: false } });
+    const exhausted = dualOrgFixture({
+      personal: { has_allowance: false, five_hour: null, week: null },
+    });
+    exhausted.projects[0].five_hour = { used_percent: 100 };
+    mockOrg(exhausted);
+    renderDock();
+
+    const notice = await screen.findByRole("status");
+    expect(notice).toHaveTextContent(
+      "「核心模型」的5 小时额度已用完，可以购买个人套餐继续使用。",
+    );
+    expect(screen.queryByRole("button", { name: "切换到个人额度" })).toBeNull();
+    expect(notice.querySelector("button")).toHaveTextContent("购买套餐");
+  });
+
+  it("选了个人却没有个人套餐：给切回组织", async () => {
+    seedDualSubscription({
+      active: false,
+      current_source: "personal",
+      effective_source: "personal",
+      personal: { active: false },
+    });
+    mockOrg(
+      dualOrgFixture({
+        current_source: "personal",
+        effective_source: "personal",
+        personal: { has_allowance: false, five_hour: null, week: null },
+      }),
+    );
+    const put = vi.spyOn(gateway, "switchGatewaySource").mockResolvedValue({
+      current_project_id: "prj_core",
+      current_source: "organization",
+    });
+    renderDock();
+
+    expect(
+      await screen.findByText(
+        "你选了个人额度，但还没有个人套餐。可以切回组织额度，或购买套餐。",
+      ),
+    ).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "切回组织额度" }));
+    await waitFor(() => expect(put).toHaveBeenCalledWith("organization"));
+    await waitFor(() =>
+      expect(toasts.success).toHaveBeenCalledWith("已切换到组织额度"),
+    );
+  });
+
+  it("选了个人却没有个人套餐，点开启转发：提示切回组织，不推去购买", async () => {
+    seedDualSubscription({
+      active: false,
+      current_source: "personal",
+      effective_source: "personal",
+      personal: { active: false },
+    });
+    vi.mocked(gateway.fetchGatewaySubscription).mockResolvedValue({
+      subscription: {
+        active: false,
+        current_source: "personal",
+        effective_source: "personal",
+        personal: { active: false },
+      },
+      user: serverSaysActive().user,
+    });
+    mockOrg(
+      dualOrgFixture({
+        current_source: "personal",
+        effective_source: "personal",
+        personal: { has_allowance: false, five_hour: null, week: null },
+      }),
+    );
+    renderDock();
+
+    await sourceCard(/个人额度/);
+    await userEvent.click(await startButton());
+
+    await waitFor(() =>
+      expect(toasts.info).toHaveBeenCalledWith(
+        "你选了个人额度，但还没有个人套餐。可以切回组织额度，或购买套餐。",
+      ),
+    );
+    expect(providersApi.startForwarding).not.toHaveBeenCalled();
+    expect(screen.getByText("我的账号")).toBeInTheDocument();
+  });
+
+  it("切换屏最上面有「个人额度」，选项目切回组织", async () => {
+    seedDualSubscription({ effective_source: "personal" });
+    mockOrg(
+      dualOrgFixture({
+        current_source: "personal",
+        effective_source: "personal",
+      }),
+    );
+    const putProject = vi
+      .spyOn(gateway, "switchGatewayProject")
+      .mockResolvedValue({
+        current_project_id: "prj_core",
+        current_source: "organization",
+      });
+    renderDock();
+
+    await userEvent.click(await projectRow());
+    await screen.findByText("切换项目");
+    // 选的是个人：个人那一项是「当前」，原来的项目可以点（点了就切回组织）。
+    const personal = screen.getByRole("button", { name: /^个人额度/ });
+    expect(personal).toHaveAttribute("aria-current", "true");
+    const core = screen.getByRole("button", { name: /核心模型/ });
+    expect(core).not.toBeDisabled();
+    await userEvent.click(core);
+    await waitFor(() => expect(putProject).toHaveBeenCalledWith("prj_core"));
   });
 });
 
