@@ -268,7 +268,7 @@ const APP_REPO: &str = "dobig/fwai_app";
 ///
 /// 指向官网而不是 GitHub Releases：国内用户打不开 github.com。官网的安装包
 /// 由服务器每 10 分钟从 GitHub 同步并校验。
-const RELEASES_URL: &str = "https://fwai.space/#download";
+const RELEASES_URL: &str = "https://fwaii.com/#download";
 /// 检查更新的请求超时。get_tool_versions 用的是无超时的裸 client，
 /// 但这里的调用方要么是启动时的后台任务（会泄漏），要么是带 spinner 的按钮
 /// （spinner 会一直转），所以必须有超时。
