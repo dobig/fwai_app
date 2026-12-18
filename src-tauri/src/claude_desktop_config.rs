@@ -1215,7 +1215,7 @@ mod tests {
             "LLM Gateway".to_string(),
             json!({
                 "env": {
-                    "ANTHROPIC_BASE_URL": "https://api.fwai.space",
+                    "ANTHROPIC_BASE_URL": "https://api.fwaii.com",
                     "ANTHROPIC_AUTH_TOKEN": "sk-test-token",
                 }
             }),
@@ -1402,10 +1402,10 @@ mod tests {
     fn credentials_are_trimmed() {
         let mut provider = provider_with(&[]);
         provider.settings_config = json!({
-            "env": { "ANTHROPIC_BASE_URL": " https://api.fwai.space ", "ANTHROPIC_AUTH_TOKEN": " sk-x " }
+            "env": { "ANTHROPIC_BASE_URL": " https://api.fwaii.com ", "ANTHROPIC_AUTH_TOKEN": " sk-x " }
         });
         let credentials = gateway_credentials(&provider).expect("credentials");
-        assert_eq!(credentials.base_url, "https://api.fwai.space");
+        assert_eq!(credentials.base_url, "https://api.fwaii.com");
         assert_eq!(credentials.api_key, "sk-x");
     }
 
@@ -1642,7 +1642,7 @@ mod tests {
         .unwrap()
         .clone();
         let credentials = GatewayCredentials {
-            base_url: "https://api.fwai.space".to_string(),
+            base_url: "https://api.fwaii.com".to_string(),
             api_key: "sk-new".to_string(),
         };
         let merged = merge_profile(existing, build_profile_fields(&credentials, &[]));
@@ -1651,7 +1651,7 @@ mod tests {
         assert_eq!(merged["inferenceGatewayApiKey"], json!("sk-new"));
         assert_eq!(
             merged["inferenceGatewayBaseUrl"],
-            json!("https://api.fwai.space")
+            json!("https://api.fwaii.com")
         );
         assert_eq!(merged["inferenceProvider"], json!("gateway"));
         assert_eq!(merged["inferenceGatewayAuthScheme"], json!("bearer"));
@@ -1673,7 +1673,7 @@ mod tests {
         .unwrap()
         .clone();
         let credentials = GatewayCredentials {
-            base_url: "https://api.fwai.space".to_string(),
+            base_url: "https://api.fwaii.com".to_string(),
             api_key: "sk".to_string(),
         };
         let merged = merge_profile(existing, build_profile_fields(&credentials, &[]));
@@ -1685,7 +1685,7 @@ mod tests {
     fn empty_model_list_omits_the_key_so_desktop_reads_v1_models() {
         // 写一个空数组等于告诉 Desktop「一个模型都没有」，必须整个不写这个键。
         let credentials = GatewayCredentials {
-            base_url: "https://api.fwai.space".to_string(),
+            base_url: "https://api.fwaii.com".to_string(),
             api_key: "sk".to_string(),
         };
         let fields = build_profile_fields(&credentials, &[]);
@@ -1782,7 +1782,7 @@ mod tests {
         assert_eq!(profile["inferenceProvider"], json!("gateway"));
         assert_eq!(
             profile["inferenceGatewayBaseUrl"],
-            json!("https://api.fwai.space")
+            json!("https://api.fwaii.com")
         );
         assert_eq!(profile["inferenceGatewayApiKey"], json!("sk-test-token"));
         assert_eq!(profile["inferenceGatewayAuthScheme"], json!("bearer"));

@@ -152,7 +152,7 @@ export function ClaudeDesktopProviderForm({
           id="cd-base-url"
           value={baseUrl}
           onChange={(event) => setBaseUrl(event.target.value)}
-          placeholder="https://api.fwai.space"
+          placeholder="https://api.fwaii.com"
         />
       </div>
 

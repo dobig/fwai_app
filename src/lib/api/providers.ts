@@ -101,6 +101,11 @@ export const providersApi = {
     return await invoke("is_forwarding", { app: appId });
   },
 
+  /// 转发期间钉在 live 上的网关地址；没开转发或旧备份没记时为 null。
+  async forwardingGatewayBaseUrl(appId: AppId): Promise<string | null> {
+    return await invoke("forwarding_gateway_base_url", { app: appId });
+  },
+
   async switch(id: string, appId: AppId): Promise<SwitchResult> {
     return await invoke("switch_provider", { id, app: appId });
   },

@@ -464,6 +464,7 @@ pub fn run() {
             commands::stop_forwarding,
             commands::refresh_forwarding_credentials,
             commands::is_forwarding,
+            commands::forwarding_gateway_base_url,
             commands::remove_provider_from_live_config,
             commands::switch_provider,
             commands::import_default_config,

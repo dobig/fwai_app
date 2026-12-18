@@ -406,7 +406,7 @@ mod tests {
                     &gateway_provider.id,
                     "LLM Gateway Local",
                     "sk-fresh-token",
-                    "https://api.fwai.space",
+                    "https://api.fwaii.com",
                 ),
             )
             .expect("update gateway provider");
@@ -417,7 +417,7 @@ mod tests {
                 read_json_file(&get_claude_settings_path()).expect("read live settings");
             assert_eq!(
                 live.pointer("/env/ANTHROPIC_BASE_URL"),
-                Some(&json!("https://api.fwai.space")),
+                Some(&json!("https://api.fwaii.com")),
                 "转发开启后 live 配置必须指向网关"
             );
             assert_eq!(

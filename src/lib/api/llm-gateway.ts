@@ -141,8 +141,8 @@ export interface GatewayLoginResult extends GatewayTokens {
 // DEFAULT_GATEWAY_URL is baked at build time from VITE_GATEWAY_URL (set in the
 // release workflow) so shipped binaries point at prod; local dev falls back to
 // localhost. Trailing slashes are stripped here — and again in
-// getGatewayBaseURL — so a base like "https://api.fwai.space/" never turns
-// requests into "https://api.fwai.space//v1/...".
+// getGatewayBaseURL — so a base like "https://api.fwaii.com/" never turns
+// requests into "https://api.fwaii.com//v1/...".
 const DEFAULT_GATEWAY_URL = (
   import.meta.env.VITE_GATEWAY_URL ?? "http://localhost:8080"
 ).replace(/\/+$/, "");
@@ -150,12 +150,33 @@ const TOKEN_STORAGE_KEY = "llm-gateway-oauth";
 const BASE_URL_STORAGE_KEY = "llm-gateway-base-url";
 const LOGIN_STORAGE_KEY = "llm-gateway-login";
 
-export function getGatewayBaseURL(): string {
-  const raw = localStorage.getItem(BASE_URL_STORAGE_KEY) || DEFAULT_GATEWAY_URL;
+// 网关从 fwai.space 换到了 fwaii.com，两边是同一个网关。旧版本存下的旧地址
+// 读出来时换成新地址；用户自己填的其它地址原样保留。
+const RENAMED_GATEWAY_ORIGINS: Readonly<Record<string, string>> = {
+  "https://api.fwai.space": "https://api.fwaii.com",
+  "https://api-staging.fwai.space": "https://api-staging.fwaii.com",
+};
+
+export function canonicalGatewayBaseURL(url: string): string {
   // Normalize on read too: a stored value from before setGatewayBaseURL stripped
   // slashes (or a hand-set localStorage entry) must not produce "//v1/..." paths
   // that a fronting proxy can 404 before the request reaches the gateway.
-  return raw.replace(/\/+$/, "");
+  const trimmed = url.replace(/\/+$/, "");
+  return RENAMED_GATEWAY_ORIGINS[trimmed] ?? trimmed;
+}
+
+/** Rewrites every old gateway origin inside `text` to the one that replaced it. */
+export function replaceRenamedGatewayOrigins(text: string): string {
+  return Object.entries(RENAMED_GATEWAY_ORIGINS).reduce(
+    (current, [from, to]) => current.split(from).join(to),
+    text,
+  );
+}
+
+export function getGatewayBaseURL(): string {
+  return canonicalGatewayBaseURL(
+    localStorage.getItem(BASE_URL_STORAGE_KEY) || DEFAULT_GATEWAY_URL,
+  );
 }
 
 export function setGatewayBaseURL(baseURL: string): void {

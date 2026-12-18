@@ -46,7 +46,7 @@ permissions:
 env:
   # Baked into the renderer at build time so the shipped binary defaults to
   # prod. Override the repository variable to retarget without a code change.
-  VITE_GATEWAY_URL: ${{ vars.VITE_GATEWAY_URL || 'https://api.fwai.space' }}
+  VITE_GATEWAY_URL: ${{ vars.VITE_GATEWAY_URL || 'https://api.fwaii.com' }}
   # Signs the updater artifacts. Without it `tauri build` fails, which is the
   # point: a release the installed clients cannot update to must not ship.
   TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

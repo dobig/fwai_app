@@ -616,6 +616,14 @@ pub fn is_forwarding(db: &Database, app_type: &AppType) -> Result<bool, AppError
     Ok(load_backup(db, app_type)?.is_some())
 }
 
+/// 转发期间钉在 live 上的网关地址。没开转发、或旧备份没记这个字段时为 `None`。
+pub fn forwarding_gateway_base_url(
+    db: &Database,
+    app_type: &AppType,
+) -> Result<Option<String>, AppError> {
+    Ok(load_backup(db, app_type)?.and_then(|backup| backup.gateway_base_url))
+}
+
 /// 开启转发：备份 live 现有的 endpoint/key，再只覆盖这两个字段。
 ///
 /// 重复调用是幂等的：备份已存在就不再采集，只把最新 token 覆盖上去。这一点很
@@ -815,20 +823,20 @@ mod tests {
                 "model": "opus",
             }));
 
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
 
             let during = read_live();
             assert_eq!(
                 during.pointer("/env/ANTHROPIC_BASE_URL"),
-                Some(&json!("https://api.fwai.space"))
+                Some(&json!("https://api.fwaii.com"))
             );
             assert_eq!(
                 during.pointer("/env/ANTHROPIC_AUTH_TOKEN"),
@@ -875,19 +883,19 @@ mod tests {
     fn stop_removes_credentials_that_did_not_exist_before() {
         with_test_home(|state| {
             write_live(json!({ "model": "opus" }));
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
 
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
             assert_eq!(
                 read_live().pointer("/env/ANTHROPIC_BASE_URL"),
-                Some(&json!("https://api.fwai.space"))
+                Some(&json!("https://api.fwaii.com"))
             );
 
             stop_forwarding(state, &AppType::Claude).expect("stop forwarding");
@@ -912,23 +920,23 @@ mod tests {
                     CLAUDE_BASE_URL_KEY: "https://api.anthropic.com",
                 }
             }));
-            let provider = gateway_provider("gw-token-1", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token-1", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token-1",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("first start");
 
-            let refreshed = gateway_provider("gw-token-2", "https://api.fwai.space");
+            let refreshed = gateway_provider("gw-token-2", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &refreshed,
                 "gw-token-2",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("second start");
             assert_eq!(
@@ -975,13 +983,13 @@ mod tests {
             }
             std::fs::write(&path, b"{ not json").expect("write broken live");
 
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             let result = start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             );
 
             assert!(result.is_err(), "解析失败时开启转发应当报错");
@@ -1007,13 +1015,13 @@ mod tests {
                 "model": "opus",
             }));
 
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
             // 用户绕过 app 直接手改 live。
@@ -1051,13 +1059,13 @@ mod tests {
     fn intercept_lets_user_save_through_with_pinned_credentials() {
         with_test_home(|state| {
             write_live(json!({ "env": { CLAUDE_TOKEN_KEY: "sk-original" } }));
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
 
@@ -1078,7 +1086,7 @@ mod tests {
                 panic!("用户保存应当放行整文件写");
             };
             assert_eq!(token, "gw-token", "凭据应当来自备份，而不是用户改的值");
-            assert_eq!(base_url, "https://api.fwai.space");
+            assert_eq!(base_url, "https://api.fwaii.com");
 
             // 钉进去之后：用户新增的字段保留，凭据是网关的。
             let mut settings = edited.settings_config.clone();
@@ -1091,7 +1099,7 @@ mod tests {
             );
             assert_eq!(
                 settings.pointer("/env/ANTHROPIC_BASE_URL"),
-                Some(&json!("https://api.fwai.space")),
+                Some(&json!("https://api.fwaii.com")),
                 "用户改掉的 endpoint 必须被钉回网关的值"
             );
             assert_eq!(
@@ -1107,13 +1115,13 @@ mod tests {
     fn intercept_ignores_other_providers() {
         with_test_home(|state| {
             write_live(json!({ "env": { CLAUDE_TOKEN_KEY: "sk-original" } }));
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
 
@@ -1146,13 +1154,13 @@ mod tests {
             crate::settings::set_current_provider(&AppType::Claude, Some(&mine.id))
                 .expect("set current");
 
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
             assert_eq!(
@@ -1190,13 +1198,13 @@ mod tests {
                 .save_provider(AppType::Claude.as_str(), &other)
                 .expect("save other provider");
 
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
 
@@ -1237,13 +1245,13 @@ mod tests {
                 "model": "opus",
             }));
 
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
 
@@ -1301,10 +1309,10 @@ wire_api = "responses"
             )
             .expect("write codex auth");
 
-            let mut provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let mut provider = gateway_provider("gw-token", "https://api.fwaii.com");
             provider.settings_config = json!({
                 "auth": { CODEX_TOKEN_KEY: "gw-token" },
-                "config": "model_provider = \"llm_gateway\"\n\n[model_providers.llm_gateway]\nbase_url = \"https://api.fwai.space/v1\"\n",
+                "config": "model_provider = \"llm_gateway\"\n\n[model_providers.llm_gateway]\nbase_url = \"https://api.fwaii.com/v1\"\n",
             });
 
             start_forwarding(
@@ -1312,13 +1320,13 @@ wire_api = "responses"
                 &AppType::Codex,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start codex forwarding");
 
             let during = read_codex_text();
             assert!(during.contains(r#"model_provider = "llm_gateway""#));
-            assert!(during.contains(r#"base_url = "https://api.fwai.space/v1""#));
+            assert!(during.contains(r#"base_url = "https://api.fwaii.com/v1""#));
             assert!(during.contains("# 我自己的配置"), "注释必须保留");
             assert!(during.contains(r#"model = "gpt-5.4""#), "model 不该被动");
             assert!(
@@ -1371,13 +1379,13 @@ ambient-suggestions-enabled = false
             )
             .expect("write codex config");
 
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Codex,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start codex forwarding");
 
@@ -1404,13 +1412,13 @@ ambient-suggestions-enabled = false
                 .expect("create codex dir");
             std::fs::write(&config_path, "model = \"gpt-5\"\n").expect("write codex config");
 
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Codex,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start codex forwarding");
 
@@ -1444,19 +1452,19 @@ ambient-suggestions-enabled = false
     fn user_save_during_forwarding_persists_new_fields() {
         with_test_home(|state| {
             write_live(json!({ "env": { CLAUDE_TOKEN_KEY: "sk-original" } }));
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
 
             // 编辑页的初值来自 live，用户在其上加了一个新键。
-            let mut edited = gateway_provider("gw-token", "https://api.fwai.space");
-            edited.settings_config["env"]["ANTHROPIC_BASE_URL2"] = json!("https://api.fwai.space");
+            let mut edited = gateway_provider("gw-token", "https://api.fwaii.com");
+            edited.settings_config["env"]["ANTHROPIC_BASE_URL2"] = json!("https://api.fwaii.com");
 
             crate::services::ProviderService::update(
                 state,
@@ -1469,7 +1477,7 @@ ambient-suggestions-enabled = false
             let live = read_live();
             assert_eq!(
                 live.pointer("/env/ANTHROPIC_BASE_URL2"),
-                Some(&json!("https://api.fwai.space")),
+                Some(&json!("https://api.fwaii.com")),
                 "编辑页新增的字段必须落盘"
             );
             assert_eq!(
@@ -1479,7 +1487,7 @@ ambient-suggestions-enabled = false
             );
             assert_eq!(
                 live.pointer("/env/ANTHROPIC_BASE_URL"),
-                Some(&json!("https://api.fwai.space"))
+                Some(&json!("https://api.fwaii.com"))
             );
         });
     }
@@ -1490,19 +1498,19 @@ ambient-suggestions-enabled = false
     fn user_save_during_forwarding_can_delete_fields() {
         with_test_home(|state| {
             write_live(json!({ "env": { CLAUDE_TOKEN_KEY: "sk-original" } }));
-            let mut provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let mut provider = gateway_provider("gw-token", "https://api.fwaii.com");
             provider.settings_config["model"] = json!("opus");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
 
             // 用户在编辑页把 model 删了。
-            let edited = gateway_provider("gw-token", "https://api.fwai.space");
+            let edited = gateway_provider("gw-token", "https://api.fwaii.com");
             crate::services::ProviderService::update(
                 state,
                 AppType::Claude,
@@ -1524,13 +1532,13 @@ ambient-suggestions-enabled = false
     fn user_cannot_kick_themselves_out_of_forwarding() {
         with_test_home(|state| {
             write_live(json!({ "env": { CLAUDE_TOKEN_KEY: "sk-original" } }));
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
 
@@ -1548,7 +1556,7 @@ ambient-suggestions-enabled = false
             let live = read_live();
             assert_eq!(
                 live.pointer("/env/ANTHROPIC_BASE_URL"),
-                Some(&json!("https://api.fwai.space")),
+                Some(&json!("https://api.fwaii.com")),
                 "endpoint 必须钉回网关"
             );
             assert_eq!(
@@ -1570,13 +1578,13 @@ ambient-suggestions-enabled = false
     fn background_sync_during_forwarding_keeps_manual_live_edits() {
         with_test_home(|state| {
             write_live(json!({ "env": { CLAUDE_TOKEN_KEY: "sk-original" } }));
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
 
@@ -1600,13 +1608,13 @@ ambient-suggestions-enabled = false
     fn refresh_credentials_only_touches_credentials() {
         with_test_home(|state| {
             write_live(json!({ "env": { CLAUDE_TOKEN_KEY: "sk-original" } }));
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
             edit_live(|live| live["model"] = json!("fable"));
@@ -1615,7 +1623,7 @@ ambient-suggestions-enabled = false
                 state,
                 &AppType::Claude,
                 "gw-token-2",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("refresh credentials");
 
@@ -1650,13 +1658,8 @@ ambient-suggestions-enabled = false
     fn refresh_credentials_without_forwarding_is_a_noop() {
         with_test_home(|state| {
             write_live(json!({ "env": { CLAUDE_TOKEN_KEY: "sk-original" } }));
-            refresh_credentials(
-                state,
-                &AppType::Claude,
-                "gw-token",
-                "https://api.fwai.space",
-            )
-            .expect("refresh without forwarding");
+            refresh_credentials(state, &AppType::Claude, "gw-token", "https://api.fwaii.com")
+                .expect("refresh without forwarding");
             assert_eq!(
                 read_live().pointer("/env/ANTHROPIC_AUTH_TOKEN"),
                 Some(&json!("sk-original"))
@@ -1670,13 +1673,13 @@ ambient-suggestions-enabled = false
     fn legacy_backup_without_gateway_fields_falls_back_to_provider() {
         with_test_home(|state| {
             write_live(json!({ "env": { CLAUDE_TOKEN_KEY: "sk-original" } }));
-            let provider = gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Claude,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start forwarding");
 
@@ -1720,13 +1723,13 @@ ambient-suggestions-enabled = false
             )
             .expect("seed config");
 
-            let provider = codex_gateway_provider("gw-token", "https://api.fwai.space");
+            let provider = codex_gateway_provider("gw-token", "https://api.fwaii.com");
             start_forwarding(
                 state,
                 &AppType::Codex,
                 &provider,
                 "gw-token",
-                "https://api.fwai.space",
+                "https://api.fwaii.com",
             )
             .expect("start codex forwarding");
 
@@ -1757,7 +1760,7 @@ ambient-suggestions-enabled = false
                 "网关表必须在，实际: {after}"
             );
             assert!(
-                after.contains("https://api.fwai.space/v1"),
+                after.contains("https://api.fwaii.com/v1"),
                 "网关 base_url 必须是我们的，实际: {after}"
             );
             let auth = crate::config::read_json_file::<Value>(&auth_path).expect("read auth");

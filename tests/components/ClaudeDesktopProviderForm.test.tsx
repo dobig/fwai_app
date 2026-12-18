@@ -12,7 +12,7 @@ const toasts = vi.hoisted(() => ({
 vi.mock("sonner", () => ({ toast: toasts }));
 
 vi.mock("@/lib/api/llm-gateway", () => ({
-  getGatewayBaseURL: () => "https://api.fwai.space",
+  getGatewayBaseURL: () => "https://api.fwaii.com",
   gatewayOAuthAccessToken: () => "sk-from-login",
 }));
 
@@ -40,7 +40,7 @@ describe("ClaudeDesktopProviderForm", () => {
     // token 是一串 JWT，让用户自己抄过来不现实
     renderForm();
     expect(screen.getByLabelText("API 端点")).toHaveValue(
-      "https://api.fwai.space",
+      "https://api.fwaii.com",
     );
     expect(screen.getByLabelText("API Key")).toHaveValue("sk-from-login");
   });
@@ -74,7 +74,7 @@ describe("ClaudeDesktopProviderForm", () => {
     const payload = onSubmit.mock.calls[0][0];
     expect(JSON.parse(payload.settingsConfig)).toEqual({
       env: {
-        ANTHROPIC_BASE_URL: "https://api.fwai.space",
+        ANTHROPIC_BASE_URL: "https://api.fwaii.com",
         ANTHROPIC_AUTH_TOKEN: "sk-from-login",
       },
     });
