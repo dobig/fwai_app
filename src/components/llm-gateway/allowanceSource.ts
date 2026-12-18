@@ -2,6 +2,7 @@ import type {
   GatewayAllowanceSource,
   GatewayOrganization,
   GatewayOrgProject,
+  GatewayProjectWindow,
   GatewaySubscriptionStatus,
 } from "@/lib/api/llm-gateway";
 
@@ -84,14 +85,23 @@ export function organizationUsable(org: GatewayOrganization): boolean {
   return Boolean(currentOrgProject(org)?.has_allowance);
 }
 
-// 当前项目哪几个窗口用满了（「5 小时」「本周」）。用满就是网关回
-// block_exceeded / week_exceeded 的那一刻 —— 组织额度用满时网关不会自动换到
-// 个人额度，要成员自己切。app 收不到 CLI 那边的错误码，只能看百分比。
+// 这个窗口用满了没有：用满就是网关回 block_exceeded / week_exceeded，直到
+// resets_at。网关给了 exhausted 就以它为准；老网关没有这个字段，退回看百分比。
+export function windowExhausted(
+  w: GatewayProjectWindow | null | undefined,
+): boolean {
+  if (!w) return false;
+  if (typeof w.exhausted === "boolean") return w.exhausted;
+  return (w.used_percent ?? 0) >= 100;
+}
+
+// 当前项目哪几个窗口用满了（「5 小时」「本周」）。组织额度用满时网关不会自动
+// 换到个人额度，要成员自己切。app 收不到 CLI 那边的错误码，只能看组织信息。
 export function exhaustedWindows(project: GatewayOrgProject | null): string[] {
   if (!project?.has_allowance) return [];
   const out: string[] = [];
-  if ((project.five_hour?.used_percent ?? 0) >= 100) out.push("5 小时");
-  if ((project.week?.used_percent ?? 0) >= 100) out.push("本周");
+  if (windowExhausted(project.five_hour)) out.push("5 小时");
+  if (windowExhausted(project.week)) out.push("本周");
   return out;
 }
 

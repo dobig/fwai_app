@@ -7,6 +7,7 @@ import {
   hasDualSource,
   organizationUnavailableText,
   personalHasAllowance,
+  windowExhausted,
 } from "@/components/llm-gateway/allowanceSource";
 import type { GatewayOrganization } from "@/lib/api/llm-gateway";
 
@@ -139,6 +140,35 @@ describe("来源解析", () => {
         week: { used_percent: 100 },
       }),
     ).toEqual([]);
+  });
+
+  it("网关给了 exhausted 就以它为准，不看百分比", () => {
+    const p = org().projects[0];
+    expect(
+      exhaustedWindows({
+        ...p,
+        five_hour: { used_percent: 99.6, exhausted: true },
+        week: { used_percent: 100, exhausted: false },
+      }),
+    ).toEqual(["5 小时"]);
+    expect(
+      exhaustedWindows({
+        ...p,
+        has_allowance: false,
+        week: { used_percent: 0, exhausted: true },
+      }),
+    ).toEqual([]);
+  });
+
+  it("windowExhausted：老网关没有 exhausted 时退回 used_percent >= 100", () => {
+    expect(windowExhausted(null)).toBe(false);
+    expect(windowExhausted(undefined)).toBe(false);
+    expect(windowExhausted({ used_percent: 99.9 })).toBe(false);
+    expect(windowExhausted({ used_percent: 100 })).toBe(true);
+    expect(windowExhausted({ used_percent: 100, exhausted: false })).toBe(
+      false,
+    );
+    expect(windowExhausted({ used_percent: 0, exhausted: true })).toBe(true);
   });
 });
 

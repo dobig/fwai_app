@@ -1245,6 +1245,10 @@ export interface GatewayProjectWindow {
   used_percent: number;
   // null：窗口还没开始（这个 5 小时块里还没有请求）。
   resets_at?: string | null;
+  // 上限大于 0 且已用到上限：这个窗口上的请求会被拒（block_exceeded /
+  // week_exceeded），直到 resets_at。老网关不返回（llm_gateway#858），读取走
+  // allowanceSource.ts 的 windowExhausted，缺省时退回看 used_percent。
+  exhausted?: boolean;
 }
 
 export interface GatewayOrgProject {
