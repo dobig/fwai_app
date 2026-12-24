@@ -285,7 +285,7 @@ pub struct AppUpdateInfo {
     /// 最新的正式版；没有更新、网络失败或仓库无 release 时为 None
     latest: Option<String>,
     update_available: bool,
-    /// 能否在应用内直接下载安装（来自 fwai.space 的签名更新清单）。
+    /// 能否在应用内直接下载安装（来自 fwaii.com 的签名更新清单）。
     /// false 时只能跳下载页手动安装。
     installable: bool,
     release_url: String,
@@ -307,7 +307,7 @@ fn is_newer_stable_release(current: &semver::Version, latest_tag: &str) -> bool 
     }
 }
 
-/// 向 fwai.space 的更新清单查询可安装的更新。
+/// 向 fwaii.com 的更新清单查询可安装的更新。
 ///
 /// 清单由服务器同步脚本生成，只会指向正式版；版本比较器再套一层
 /// is_newer_stable_release，和 GitHub 那条路径保持同一套规则。
@@ -331,7 +331,7 @@ pub async fn check_app_update(app: AppHandle) -> Result<AppUpdateInfo, String> {
     let current = app.package_info().version.clone();
     let timeout = Duration::from_secs(UPDATE_CHECK_TIMEOUT_SECS);
 
-    // 首选 fwai.space 的签名更新清单：国内可达，且查到的更新可以直接安装。
+    // 首选 fwaii.com 的签名更新清单：国内可达，且查到的更新可以直接安装。
     // 拿不到清单（官网故障、首个带清单的版本还没同步上去）时退回 GitHub，
     // 至少还能提示用户去下载页。
     match find_installable_update(&app, timeout).await {
